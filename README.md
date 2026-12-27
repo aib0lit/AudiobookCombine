@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/c35e184f-db47-43e9-924d-24754b92d0ef
 Комбайн работает полностью локально без облачных серверов и платных API, поэтому основная нагрузка ложится на видеокарту и оперативную память. При этом движок Drama 3 использует архитектуру MoE (Mixture of Experts), что позволяет выгружать часть слоёв в обычную ОЗУ и запускать модель даже на видеокартах среднего уровня.
 
 - **ОС:** Windows 10 / 11 (x64)
-- **Видеокарта:** NVIDIA с поддержкой CUDA и актуальным драйвером — минимум **8 ГБ VRAM** (комфортно — **12–16 ГБ** и выше; чем больше видеопамяти, тем выше скорость синтеза)
+- **Видеокарта:** NVIDIA с поддержкой CUDA 13 и актуальным драйвером — минимум **8 ГБ VRAM** (комфортно — **12–16 ГБ** и выше; чем больше видеопамяти, тем выше скорость синтеза)
 - **Оперативная память:** от **32 ГБ RAM** (необходима для выгрузки MoE-слоёв Drama 3 в оперативную память и стабильной работы LLM)
 - **Свободное место на диске:** от **25–30 ГБ** (около 15–20 ГБ занимают сами модели `.gguf` для Drama 3 и LLM, плюс запас под временные `.wav` и готовые `.mp3` проектов)
 
@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/c35e184f-db47-43e9-924d-24754b92d0ef
 В репозитории лежат сама программа, системные промпты, встроенная справка, примеры и 9 демо-голосов и бинарники. Модели `.gguf` нужно скачать отдельно:
 ### Движки и утилиты, которые уже лежат в папке (`Bin\`)
 - **audio.cpp (`audiocpp_cli.exe` + CUDA `.dll`):** [0xShug0/audio.cpp (Releases)](https://github.com/0xShug0/audio.cpp/releases)
-- **llama.cpp (`llama-server.exe` + `.dll`):** [ggml-org/llama.cpp (Releases)](https://github.com/ggml-org/llama.cpp/releases) *(выбирайте сборку `win-cuda`)*
+- **llama.cpp (`llama-server.exe` + `.dll`):** [ggml-org/llama.cpp (Releases)](https://github.com/ggml-org/llama.cpp/releases) *(сборка `win-cuda`)*
 - **FFmpeg (`ffmpeg.exe`):** [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) или [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)
 - **7-Zip (`7za.exe`):** [7-zip.org](https://www.7-zip.org/download.html) *(пакет 7-Zip Extra: standalone console version)*
 
