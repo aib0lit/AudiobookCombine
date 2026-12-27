@@ -8,19 +8,9 @@
 
 В папке `examples/` лежат готовые фрагменты озвучки, полученные через комбайн:
 
-
-
 https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 
-
-
-https://github.com/user-attachments/assets/9d8fb422-2268-45c5-95aa-e8cc6b9a3d3e
-
-
-
 https://github.com/user-attachments/assets/c35e184f-db47-43e9-924d-24754b92d0ef
-
-
 
 ## Возможности
 
