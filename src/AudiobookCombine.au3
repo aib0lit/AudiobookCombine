@@ -29,6 +29,7 @@ Global Const $g_sLlamaExe   = $g_sBinDir & "\llama.cpp\llama-server.exe"
 Global Const $g_sModelsDir  = $g_sBaseDir & "\models"
 Global Const $g_sVoicesDir  = $g_sBaseDir & "\voices"
 Global Const $g_sPromptsDir = $g_sBaseDir & "\prompts"
+Global Const $g_sCharMapPromptFile = $g_sPromptsDir & "\character-map.txt"
 Global Const $g_sOutputDir  = $g_sBaseDir & "\output"
 Global Const $g_sIniFile    = $g_sBaseDir & "\settings.ini"
 Global Const $g_sHelpFile   = $g_sAssetsDir & "\help\help.html"
@@ -526,6 +527,43 @@ Func _EnsureDirs()
     For $sDir In $aDirs
         If Not FileExists($sDir) Then DirCreate($sDir)
     Next
+    _EnsureCharMapPrompt(False)
+EndFunc
+
+Func _EnsureCharMapPrompt($bLog = False)
+    If FileExists($g_sCharMapPromptFile) And FileGetSize($g_sCharMapPromptFile) > 50 Then Return True
+
+    Local $sDef = _
+        "Ты - аналитик текста для подготовки аудиокниги. Твоя задача - составлять и обновлять компактную карту персонажей с описанием их базового голоса." & @CRLF & @CRLF & _
+        "На вход ты получишь:" & @CRLF & _
+        "1. Текущую карту персонажей (может быть пустой)." & @CRLF & _
+        "2. Новый фрагмент текста книги." & @CRLF & @CRLF & _
+        "Правила работы:" & @CRLF & _
+        "- Добавляй в карту ТОЛЬКО именованных персонажей. Безымянных и эпизодических лиц (охранник, девушка, молодая японка, прохожий, официант и т.п.) НЕ добавляй, даже если у них есть реплики." & @CRLF & _
+        "- Если в тексте упоминается уже существующий персонаж под другим именем, прозвищем или должностью (например, «Иван Петрович», «Ваня», «капитан»), НЕ создавай новую строку - допиши альтернативное имя в скобки к существующему персонажу." & @CRLF & _
+        "- Если по сюжету выяснилось, что два уже записанных в карте имени относятся к одному и тому же персонажу, ОБЪЕДИНИ их в одну строку (второе имя перенеси в скобки), а дубликат удали." & @CRLF & _
+        "- Если в тексте появились новые детали о голосе или возрасте уже записанного персонажа, можешь уточнить его тег, но не меняй его без причины." & @CRLF & _
+        "- Описание голоса после знака `|` пиши СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2-4 коротких тега через запятую)." & @CRLF & _
+        "- Описывай только постоянную физическую базу голоса и манеру речи (пол, возраст, тембр, темп), НЕ привязывайся к сиюминутной эмоции сцены. Примеры хороших тегов: `low, raspy, older male voice`, `young, light, energetic female voice`, `deep, calm, authoritative male voice`, `soft, quiet, gentle female voice`." & @CRLF & _
+        "- Если в новом фрагменте нет новых значимых персонажей и нечего обновлять, просто верни текущую карту без изменений." & @CRLF & @CRLF & _
+        "Формат вывода:" & @CRLF & _
+        "Верни ТОЛЬКО итоговый список персонажей, по одному на строку, строго в формате:" & @CRLF & _
+        "Имя (прозвища, если есть) | english voice tags" & @CRLF & @CRLF & _
+        "Никаких вступлений, пояснений, заголовков, нумерации и Markdown-разметки." & @CRLF & @CRLF & _
+        "Пример правильного вывода:" & @CRLF & _
+        "Дед Макар (старик, дед) | low, raspy, older male voice" & @CRLF & _
+        "Алексей (Лёша, капитан) | deep, confident, calm male voice" & @CRLF & _
+        "Анна (Аня) | young, soft, clear female voice"
+
+    Local $bOk = _WriteUtf8NoBom($g_sCharMapPromptFile, $sDef)
+    If $bLog Then
+        If $bOk Then
+            _Log("Восстановлен системный промпт карты персонажей: " & $g_sCharMapPromptFile)
+        Else
+            _Log("ОШИБКА: не удалось создать " & $g_sCharMapPromptFile)
+        EndIf
+    EndIf
+    Return $bOk
 EndFunc
 
 Func _Log($sMsg)
@@ -567,16 +605,19 @@ Func _ScanFolders()
     EndIf
     GUICtrlSetData($idCmbVoice, "|" & $sVoiceList, $sDefVoice)
 
-    ; 2. Промпты (.txt в prompts\)
+    ; 2. Промпты (.txt в prompts\, исключая служебный character-map.txt)
     Local $aPrompts = _FileListToArray($g_sPromptsDir, "*.txt", $FLTA_FILES)
     Local $sPromptList = ""
     Local $sDefPrompt = ""
     If Not @error Then
         For $i = 1 To $aPrompts[0]
+            If StringLower($aPrompts[$i]) = "character-map.txt" Then ContinueLoop
             $sPromptList &= $aPrompts[$i] & "|"
+            If $sDefPrompt = "" Then $sDefPrompt = $aPrompts[$i]
         Next
+    EndIf
+    If $sPromptList <> "" Then
         $sPromptList = StringTrimRight($sPromptList, 1)
-        $sDefPrompt = $aPrompts[1]
     Else
         $sPromptList = "(нет .txt в папке prompts\)"
         $sDefPrompt = $sPromptList
@@ -1398,7 +1439,7 @@ Func _LlamaStart($sModelPath)
     _LlamaStop()
 
     ; Рабочая папка Bin\, чтобы подхватывались общие cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll
-    Local $sCmd = '"' & $g_sLlamaExe & '" -m "' & $sModelPath & '" -ngl 99 -c 4096 -np 1 --port ' & $g_iLlamaPort & ' --reasoning-budget 0'
+    Local $sCmd = '"' & $g_sLlamaExe & '" -m "' & $sModelPath & '" -ngl 99 -c 8192 -np 1 --port ' & $g_iLlamaPort & ' --reasoning-budget 0'
     _Log("Запуск llama-server: " & $sCmd)
     GUICtrlSetData($idLblStatus, "Загрузка LLM-модели в llama-server...")
 
@@ -1512,8 +1553,82 @@ Func _RunTaggingPipeline()
         Return
     EndIf
 
-    Local $bSkipDone = (BitAND(GUICtrlRead($idChkSkip), $GUI_CHECKED) = $GUI_CHECKED)
+    _PreventSleep(True)
+    _Log("Запрет сна системы включен (экран может гаснуть).")
+
     Local $iTotal = $aChunks[0]
+    Local $sCharMapFile = $sProjDir & "\characters.txt"
+    Local $sCharMap = ""
+
+    ; === Проход 1: Карта персонажей (characters.txt) ===
+    If FileExists($sCharMapFile) And FileGetSize($sCharMapFile) > 20 Then
+        $sCharMap = StringStripWS(_ReadTextAutoEncoding($sCharMapFile), 3)
+        _Log("Используется готовая карта персонажей: " & $sCharMapFile)
+    Else
+        _EnsureCharMapPrompt(True)
+        Local $sCharSysPrompt = StringStripWS(_ReadTextAutoEncoding($g_sCharMapPromptFile), 3)
+        If $sCharSysPrompt = "" Then
+            _Log("ВНИМАНИЕ: не удалось прочитать character-map.txt, проход карты пропущен.")
+        Else
+            Local $iBatchSize = 8
+            Local $iTotalBatches = Ceiling($iTotal / $iBatchSize)
+            Local $sCurMap = "(пусто)"
+
+            _Log("Проход 1/2: создание карты персонажей (блоков: " & $iTotalBatches & " по " & $iBatchSize & " кусков)...")
+            GUICtrlSetData($idProgress, 0)
+
+            For $iStart = 1 To $iTotal Step $iBatchSize
+                If $g_bStopRequested Then ExitLoop
+
+                Local $iEnd = $iStart + $iBatchSize - 1
+                If $iEnd > $iTotal Then $iEnd = $iTotal
+                Local $iBatchNum = Int(($iStart - 1) / $iBatchSize) + 1
+
+                Local $sBatchText = ""
+                For $k = $iStart To $iEnd
+                    If $sBatchText <> "" Then $sBatchText &= @CRLF
+                    $sBatchText &= _ReadTextAutoEncoding($sChunksDir & "\" & $aChunks[$k])
+                Next
+
+                Local $sUserMsg = "ТЕКУЩАЯ КАРТА:" & @CRLF & $sCurMap & @CRLF & @CRLF & "ФРАГМЕНТ ТЕКСТА:" & @CRLF & $sBatchText
+                GUICtrlSetData($idLblStatus, "Карта персонажей: блок " & $iBatchNum & " / " & $iTotalBatches & " (" & $aChunks[$iStart] & " - " & $aChunks[$iEnd] & ")")
+                _Log("Карта персонажей: блок " & $iBatchNum & "/" & $iTotalBatches & " (" & $aChunks[$iStart] & " - " & $aChunks[$iEnd] & ")...")
+
+                Local $sRespMap = _LlamaChatRequest($sCharSysPrompt, $sUserMsg, 0.2, 2048)
+                If $g_bStopRequested Then ExitLoop
+
+                If $sRespMap <> "" Then
+                    $sCurMap = $sRespMap
+                Else
+                    _Log("ВНИМАНИЕ: пустой ответ llama-server на блоке карты " & $iBatchNum & ", оставлена предыдущая карта.")
+                EndIf
+
+                GUICtrlSetData($idProgress, Round(($iBatchNum / $iTotalBatches) * 100))
+            Next
+
+            If $g_bStopRequested Then
+                _LlamaStop()
+                _FinishPipeline("Создание карты персонажей остановлено (файл characters.txt не сохранен).")
+                Return
+            EndIf
+
+            If $sCurMap <> "" And $sCurMap <> "(пусто)" Then
+                $sCharMap = $sCurMap
+                _WriteUtf8NoBom($sCharMapFile, $sCharMap)
+                _Log("Карта персонажей сохранена: " & $sCharMapFile)
+            Else
+                _Log("ВНИМАНИЕ: карта персонажей получилась пустой, тегирование продолжится без нее.")
+            EndIf
+        EndIf
+    EndIf
+
+    If $sCharMap <> "" Then
+        $sSysPrompt &= @CRLF & @CRLF & "КАРТА ПЕРСОНАЖЕЙ КНИГИ (используй эти базовые голоса для реплик соответствующих героев):" & @CRLF & $sCharMap
+    EndIf
+
+    ; === Проход 2: Тегирование кусков ===
+    GUICtrlSetData($idProgress, 0)
+    Local $bSkipDone = (BitAND(GUICtrlRead($idChkSkip), $GUI_CHECKED) = $GUI_CHECKED)
     Local $iDone = 0
 
     For $i = 1 To $iTotal
@@ -1553,8 +1668,8 @@ Func _RunTaggingPipeline()
     EndIf
 EndFunc
 
-Func _LlamaChatRequest($sSysPrompt, $sUserText)
-    Local $sJson = '{"temperature":0.4,"max_tokens":1200,"messages":[' & _
+Func _LlamaChatRequest($sSysPrompt, $sUserText, $fTemp = 0.4, $iMaxTokens = 1200)
+    Local $sJson = '{"temperature":' & $fTemp & ',"max_tokens":' & $iMaxTokens & ',"messages":[' & _
         '{"role":"system","content":"' & _JsonEscape($sSysPrompt) & '"},' & _
         '{"role":"user","content":"' & _JsonEscape($sUserText) & '"}' & _
         ']}'
