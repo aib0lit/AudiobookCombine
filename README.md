@@ -12,6 +12,8 @@ https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 
 https://github.com/user-attachments/assets/c35e184f-db47-43e9-924d-24754b92d0ef
 
+https://github.com/user-attachments/assets/58dd1e53-3d83-4a51-a3f7-cb1f272afe8d
+
 ## Возможности
 
 - **Подготовка текста из книг:** автоматический парсинг `.fb2`, `.fb2.zip` и `.txt` с очисткой от аннотаций, сносок и дублей заголовков, нарезка на куски строго по границам абзацев и предложений.
