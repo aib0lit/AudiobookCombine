@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Справка - Аудиокнижный комбайн (Fish Drama 3)</title>
+<style>
+  :root {
+    --bg: #F3ECE0;
+    --card: #FAF6EE;
+    --border: #D6C5A7;
+    --accent: #B08446;
+    --accent-soft: #E8D9BE;
+    --text: #2B2118;
+    --muted: #5C4B3B;
+    --code-bg: #1E1B18;
+    --code-fg: #E8D8B0;
+    --ok: #2E6B3E;
+    --warn: #8F3A2B;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 28px 18px 48px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .wrap {
+    max-width: 860px;
+    margin: 0 auto;
+  }
+
+  header {
+    background: linear-gradient(135deg, #EFE3CE 0%, #E3D0B1 100%);
+    border: 1px solid var(--border);
+    border-top: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 22px 26px;
+    margin-bottom: 20px;
+  }
+
+  header h1 {
+    margin: 0 0 6px;
+    font-size: 23px;
+    letter-spacing: 0.4px;
+    color: var(--text);
+  }
+
+  header p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  nav a {
+    text-decoration: none;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 5px 11px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  nav a:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+  }
+
+  h2 {
+    margin: 0 0 12px;
+    font-size: 18px;
+    color: var(--text);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px;
+  }
+
+  h3 {
+    margin: 14px 0 6px;
+    font-size: 15px;
+    color: var(--text);
+  }
+
+  p { margin: 8px 0; }
+
+  ul, ol {
+    margin: 8px 0 8px 20px;
+    padding: 0;
+  }
+
+  li { margin: 5px 0; }
+
+  code {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13.5px;
+    background: var(--accent-soft);
+    color: var(--text);
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+
+  pre {
+    background: var(--code-bg);
+    color: var(--code-fg);
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.45;
+    padding: 12px 15px;
+    border-radius: 6px;
+    overflow-x: auto;
+    margin: 10px 0;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 14px;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  th {
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+
+  .note {
+    background: #F4EAD6;
+    border-left: 4px solid var(--accent);
+    padding: 10px 14px;
+    border-radius: 0 5px 5px 0;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+
+  .warn {
+    background: #F7E8E4;
+    border-left: 4px solid var(--warn);
+    padding: 10px 14px;
+    border-radius: 0 5px 5px 0;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+
+  .badge-ok { color: var(--ok); font-weight: 700; }
+  .badge-err { color: var(--warn); font-weight: 700; }
+
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 22px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>АУДИОКНИЖНЫЙ КОМБАЙН | FISH DRAMA 3</h1>
+    <p>Локальная озвучка книг (.fb2, .fb2.zip, .txt) с режиссёрской разметкой через llama.cpp и синтезом речи Fish Audio Drama 3</p>
+    <nav>
+      <a href="#req">1. Требования и папки</a>
+      <a href="#start">2. Быстрый старт</a>
+      <a href="#voices">3. Голоса дикторов</a>
+      <a href="#params">4. Настройки</a>
+      <a href="#projects">5. Проекты</a>
+      <a href="#faq">6. Частые проблемы</a>
+    </nav>
+  </header>
+
+  <section id="req">
+    <h2>1. Требования и раскладка папок</h2>
+    <ul>
+      <li><strong>Система:</strong> Windows 10 / 11 (x64).</li>
+      <li><strong>Видеокарта:</strong> NVIDIA с поддержкой CUDA (от 8 ГБ VRAM; комфортно - 12-16 ГБ и выше).</li>
+      <li><strong>Оперативная память:</strong> от 32 ГБ RAM (для выгрузки MoE-слоёв Drama 3 в RAM).</li>
+    </ul>
+
+    <pre>Папка_комбайна\
+├── Bin\
+│   ├── audiocpp_cli.exe       - движок озвучки Fish Drama 3 (CUDA)
+│   ├── ffmpeg.exe             - конвертация голосов и сборка глав в MP3
+│   ├── 7za.exe                - распаковка архивов .fb2.zip
+│   └── llama.cpp\
+│       └── llama-server.exe   - локальный LLM-сервер для тегирования текста
+├── models\                    - папка по умолчанию для .gguf моделей
+├── voices\                    - образцы голосов (пара имя.wav + имя.txt)
+├── prompts\                   - системные промпты режиссёра (.txt, UTF-8)
+├── output\                    - папка с проектами и готовыми MP3
+└── settings.ini               - сохранённые настройки интерфейса</pre>
+
+    <div class="note">
+      При запуске комбайн сам проверяет наличие CUDA и <code>llama-server.exe</code>. Если обе лампочки вверху горят <span class="badge-ok">зелёным</span> - всё готово к работе. Кнопка <strong>Проверить</strong> повторяет проверку в любой момент.
+    </div>
+  </section>
+
+  <section id="start">
+    <h2>2. Быстрый старт (4 шага)</h2>
+    <ol>
+      <li><strong>Выберите книгу</strong> кнопкой <strong>Обзор...</strong> (поддерживаются <code>.fb2</code>, <code>.fb2.zip</code> и <code>.txt</code>). Парсер автоматически вырежет аннотацию, сноски и дубли заголовков, а на стыках сцен и глав расставит паузы.</li>
+      <li><strong>Укажите модели (.gguf):</strong> выберите модель <strong>Drama 3</strong> и (если планируете режиссёрскую разметку) <strong>LLM (.gguf)</strong> для <code>llama-server</code> через кнопки <strong>Обзор...</strong>. Они могут лежать в любой папке на диске.</li>
+      <li><strong>Выберите голос диктора и промпт</strong> из выпадающих списков.</li>
+      <li><strong>Запустите обработку:</strong>
+        <ul>
+          <li>Нажмите <strong>ТЕГИРОВАТЬ</strong> - комбайн нарежет книгу на куски в <code>chunks\</code>, запустит <code>llama-server</code>, расставит режиссёрские теги, паузы, букву «ё» и переведёт цифры в слова, сохранив результат в <code>tagged\</code>. После завершения сервер сам закроется и освободит видеопамять.</li>
+          <li>Нажмите <strong>ОЗВУЧИТЬ</strong> - если папка <code>tagged\</code> не пустая, в озвучку пойдут размеченные куски; если не тегировали - обычные куски из <code>chunks\</code>. На время работы комбайн запрещает Windows засыпать (экран при этом может гаснуть). В конце главы автоматически соберутся в MP3.</li>
+        </ul>
+      </li>
+    </ol>
+  </section>
+
+  <section id="voices">
+    <h2>3. Голоса дикторов</h2>
+    <p>Для клонирования голоса в папке <code>voices\</code> должна лежать пара файлов с одинаковым именем латиницей: <code>имя.wav</code> и <code>имя.txt</code>.</p>
+    <ul>
+      <li><strong>Кнопка «+ Добавить MP3»:</strong> сама сконвертирует выбранный аудиофайл через <code>ffmpeg</code> в нужный формат (44100 Гц, моно, 16-бит PCM), создаст шаблон <code>.txt</code> и сразу откроет его в блокноте.</li>
+      <li><strong>Текст в <code>.txt</code>:</strong> должен строго совпадать с тем, что произносит диктор в образце. Все числа и даты в расшифровке пишите словами.</li>
+      <li><strong>Как выбрать удачный образец:</strong> оптимальная длина - <strong>6-12 секунд</strong> чистой, живой речи без фоновой музыки и длинных пауз. Drama 3 копирует ритм образца: чем бодрее и плотнее исходник, тем живее будет читаться книга.</li>
+    </ul>
+  </section>
+
+  <section id="params">
+    <h2>4. Настройки и параметры</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 28%;">Параметр</th>
+          <th>Назначение и рекомендации</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Профиль VRAM</strong></td>
+          <td>Количество MoE-слоёв Drama 3, выгружаемых в оперативную память (<code>--moe-cpu-expert-layers</code>). Режим <strong>Авто</strong> подбирает значение сам по объёму видеокарты (например, 24 слоя для 16 ГБ VRAM, 32 для 12 ГБ, 40 для 8 ГБ).</td>
+        </tr>
+        <tr>
+          <td><strong>Temp / Top-P / Top-K</strong></td>
+          <td>Рабочий стандарт для Drama 3: <code>Temp = 1.0</code>, <code>Top-P = 0.9</code>, <code>Top-K = 4097</code>. Снятое ограничение <code>Top-K</code> убирает лишние паузы и залипания на длинных абзацах.</td>
+        </tr>
+        <tr>
+          <td><strong>Нарезать книгу (симв.)</strong></td>
+          <td>Максимальный размер одного текстового куска (по умолчанию <code>700</code> символов). Разрез идёт строго по границам абзацев и предложений.</td>
+        </tr>
+        <tr>
+          <td><strong>Пропускать готовые WAV / теги</strong></td>
+          <td>При включённой галочке уже обработанные куски не пересчитываются - удобно для докачки после нажатия <strong>СТОП</strong>. Если хотите переразметить книгу новым промптом или переозвучить другим голосом - снимите галочку.</td>
+        </tr>
+        <tr>
+          <td><strong>Собрать главы в MP3</strong></td>
+          <td>Склеивает готовые <code>.wav</code> каждой главы в отдельные файлы <code>.mp3</code> внутри папки <code>mp3\</code> проекта.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="projects">
+    <h2>5. Работа с проектами</h2>
+    <p>Для каждой книги в папке <code>output\</code> создаётся отдельная папка с файлом <code>project.ini</code> и подпапками <code>chunks\</code>, <code>tagged\</code>, <code>wav\</code>, <code>mp3\</code>.</p>
+    <ul>
+      <li>Нажмите латунную кнопку <strong>Проекты...</strong> в верхней части окна, чтобы увидеть все начатые книги и их прогресс (сколько кусков размечено, сколько озвучено, сколько собрано MP3).</li>
+      <li>Выберите нужную книгу и нажмите <strong>Загрузить проект</strong>. Комбайн автоматически восстановит голос, модель и настройки сэмплирования из <code>project.ini</code>, отключит повторную нарезку и включит пропуск готовых файлов.</li>
+      <li>Проект можно продолжить с того же места, даже если исходный <code>.fb2</code> уже удалён или перемещён.</li>
+    </ul>
+  </section>
+
+  <section id="faq">
+    <h2>6. Частые проблемы</h2>
+
+    <h3>Горит красная лампочка CUDA / Drama 3</h3>
+    <p>Проверьте, что в папке <code>Bin\</code> лежит <code>audiocpp_cli.exe</code> вместе со всеми необходимыми <code>.dll</code>, а драйвер видеокарты NVIDIA актуален. Подробности ошибки всегда пишутся в нижний лог и файл <code>combine.log</code>.</p>
+
+    <h3>Горит красная лампочка llama.cpp</h3>
+    <p>Проверьте наличие файла <code>Bin\llama.cpp\llama-server.exe</code>. Общие CUDA-библиотеки (<code>cublas64_*.dll</code>, <code>cudart64_*.dll</code>) подхватываются из папки <code>Bin\</code>.</p>
+
+    <h3>Не хватает видеопамяти (вылет при старте озвучки)</h3>
+    <p>Переключите <strong>Профиль VRAM</strong> на ступень ниже (например, с 16 ГБ на 12 ГБ или 8 ГБ), чтобы выгрузить больше MoE-слоёв в оперативную память. Также закройте тяжёлые программы, занимающие VRAM.</p>
+
+    <h3>Нужно переразметить книгу другим промптом</h3>
+    <p>Выберите новый промпт в списке, снимите галочку <strong>Пропускать готовые WAV / теги</strong> и нажмите <strong>ТЕГИРОВАТЬ</strong>. После завершения верните галочку обратно, если не хотите заново пересчитывать уже готовые куски.</p>
+
+    <div class="warn">
+      <strong>Кнопка СТОП:</strong> останавливает текущий процесс корректно и сразу снимает запрет сна системы. Все уже сохранённые на диск файлы в <code>tagged\</code> и <code>wav\</code> остаются целыми.
+    </div>
+  </section>
+
+  <footer>
+    Аудиокнижный комбайн - локальная справка (assets\help\help.html)
+  </footer>
+
+</div>
+</body>
+</html>
