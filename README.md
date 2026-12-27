@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/c35e184f-db47-43e9-924d-24754b92d0ef
 
 ## Необходимые компоненты и модели
 В репозитории лежат сама программа, системные промпты, встроенная справка, примеры и 9 демо-голосов и бинарники. Модели `.gguf` нужно скачать отдельно:
-### Движки и утилиты (`Bin\`)
+### Движки и утилиты, которые уже лежат в папке (`Bin\`)
 - **audio.cpp (`audiocpp_cli.exe` + CUDA `.dll`):** [0xShug0/audio.cpp (Releases)](https://github.com/0xShug0/audio.cpp/releases)
 - **llama.cpp (`llama-server.exe` + `.dll`):** [ggml-org/llama.cpp (Releases)](https://github.com/ggml-org/llama.cpp/releases) *(выбирайте сборку `win-cuda`)*
 - **FFmpeg (`ffmpeg.exe`):** [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) или [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)
