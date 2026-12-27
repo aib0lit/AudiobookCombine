@@ -8,11 +8,9 @@
 
 В папке `examples/` лежат готовые фрагменты озвучки, полученные через комбайн:
 
-- [Пример 1 (`examples/01_001.mp3`)](examples/01_001.mp3)
-- [Пример 2 (`examples/01_012.mp3`)](examples/01_012.mp3)
-- [Пример 3 (`examples/01_021.mp3`)](examples/01_021.mp3)
-
-> **Совет для GitHub:** если вы хотите, чтобы плеер открывался прямо на странице README, откройте редактирование `README.md` в браузере на GitHub и просто перетащите эти `.mp3` файлы в окно редактора — GitHub автоматически превратит их во встроенные аудиоплееры.
+[01_021.mp3](https://github.com/user-attachments/files/36889047/01_021.mp3)
+[01_012.mp3](https://github.com/user-attachments/files/36889043/01_012.mp3)
+[01_001.mp3](https://github.com/user-attachments/files/36889035/01_001.mp3)
 
 ## Возможности
 
