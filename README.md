@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/c35e184f-db47-43e9-924d-24754b92d0ef
 
 ### Модели (`.gguf` в папку `models\` или вообще в любое место на диске в папке без русских букв в названии)
 - **Fish Audio Drama 3 (GGUF):** [Jmica/Drama-3-GGUF](https://huggingface.co/Jmica/Drama-3-GGUF) *(рекомендуется `drama-3-backbone-8bit-experts-Q4_K_S.gguf`)*
-- **LLM для режиссёрской разметки:** [unsloth/gemma-4-12b-it-GGUF](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) *(рекомендуется квантование `Q4_K_M` или выше; подойдёт и любая другая современная русскоязычная LLM в формате GGUF)*
+- **LLM для режиссёрской разметки:** [gemma-4-12B-it-qat-q4](https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/tree/main) или [unsloth/gemma-4-12b-it-GGUF](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) *(рекомендуется квантование `Q4_K_M` или выше; подойдёт и любая другая современная русскоязычная LLM в формате GGUF)*
 
 ## Структура папок
 
