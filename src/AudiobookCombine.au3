@@ -2,6 +2,12 @@
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
 #AutoIt3Wrapper_Icon=assets\microphone.ico
 #AutoIt3Wrapper_UseX64=y
+#AutoIt3Wrapper_Res_Description=Аудиокнижный комбайн (Fish Audio Drama 3)
+#AutoIt3Wrapper_Res_Fileversion=12.0.0.0
+#AutoIt3Wrapper_Res_ProductName=AudiobookCombine
+#AutoIt3Wrapper_Res_ProductVersion=12.0
+#AutoIt3Wrapper_Res_LegalCopyright=AudiobookCombine
+#AutoIt3Wrapper_Res_Language=1049
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
 #include <GUIConstantsEx.au3>
