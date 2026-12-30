@@ -1,0 +1,37 @@
+# Базовая подача
+спокойно = conversational, brisk
+разговорно = conversational, natural
+рассказ = warm, expressive storytelling
+задумчиво = thoughtful, measured
+
+# Позитив и ирония
+радость = warm, cheerful
+весело = lively, amused
+ирония = playful, slightly mocking
+сарказм = dry, sarcastic
+ухмылка = confident, teasing
+тепло = gentle, affectionate
+
+# Напряжение и негатив
+раздражение = sharp, irritated
+злость = tense, angry
+ярость = fierce, shouting
+строго = firm, authoritative
+угроза = low, menacing
+холодно = cold, detached
+презрение = disdainful, curt
+
+# Слабость, страх, грусть
+усталость = weary, resigned
+грусть = sad, quiet
+тревога = tense, anxious
+страх = fearful, shaky
+растерянность = hesitant, uncertain
+удивление = surprised, energetic
+срочно = urgent, fast-paced
+осторожно = low, guarded
+
+# Треугольные теги <> (обрабатываются скриптом отдельно)
+шепот = WRAP:<whisper>
+вздох = TAG:<sigh>
+смех = TAG:<chuckle>

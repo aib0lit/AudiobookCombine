@@ -2,12 +2,10 @@
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
 #AutoIt3Wrapper_Icon=assets\microphone.ico
 #AutoIt3Wrapper_UseX64=y
-#AutoIt3Wrapper_Res_Description=Аудиокнижный комбайн (Fish Audio Drama 3)
-#AutoIt3Wrapper_Res_Fileversion=12.0.0.0
+#AutoIt3Wrapper_Res_Description=AudiobookCombine v14 - Fish Audio Drama 3
+#AutoIt3Wrapper_Res_Fileversion=14.0.0.0
 #AutoIt3Wrapper_Res_ProductName=AudiobookCombine
-#AutoIt3Wrapper_Res_ProductVersion=12.0
-#AutoIt3Wrapper_Res_LegalCopyright=AudiobookCombine
-#AutoIt3Wrapper_Res_Language=1049
+#AutoIt3Wrapper_Res_ProductVersion=14.0.0.0
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
 #include <GUIConstantsEx.au3>
@@ -39,6 +37,11 @@ Global Const $g_sModelsDir         = $g_sBaseDir & "\models"
 Global Const $g_sVoicesDir         = $g_sBaseDir & "\voices"
 Global Const $g_sPromptsDir        = $g_sBaseDir & "\prompts"
 Global Const $g_sCharMapPromptFile = $g_sPromptsDir & "\character-map.txt"
+Global Const $g_sPass1PromptFile   = $g_sPromptsDir & "\pass1_normalize.txt"
+Global Const $g_sPass2PromptFile   = $g_sPromptsDir & "\pass2_roles.txt"
+Global Const $g_sPass3PromptFile   = $g_sPromptsDir & "\pass3_emotions.txt"
+Global Const $g_sEmotionsFile      = $g_sPromptsDir & "\emotions.txt"
+Global Const $g_iQcSuspThreshold   = 30
 Global Const $g_sOutputDir         = $g_sBaseDir & "\output"
 Global Const $g_sIniFile           = $g_sBaseDir & "\settings.ini"
 Global Const $g_sHelpFile          = $g_sAssetsDir & "\help\help.html"
@@ -66,13 +69,14 @@ Global $g_bStopRequested  = False
 Global $g_iRunningPid     = 0
 Global $g_iLlamaPid       = 0
 Global $g_sActiveProjDir  = ""
+Global $g_bSkipDone       = True
 
 _EnsureDirs()
 _GDIPlus_Startup()
 _InitBgCanvas()
 
 ; === Создание окна 960x540 ===
-Global $hGUI = GUICreate("Аудиокнижный комбайн v12 - Drama 3", 960, 540, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU, $WS_MINIMIZEBOX))
+Global $hGUI = GUICreate("Аудиокнижный комбайн v14 - Drama 3", 960, 540, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU, $WS_MINIMIZEBOX))
 If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 GUISetFont(9, 400, 0, "Segoe UI")
 
@@ -85,7 +89,7 @@ EndIf
 ; =========================================================
 ; 1. ВЕРХНИЙ ЯРУС - Статус, лампочки, справка и VU-метр
 ; =========================================================
-GUICtrlCreateLabel("АУДИОКНИЖНЫЙ КОМБАЙН v12  |  FISH DRAMA 3", 72, 24, 580, 24)
+GUICtrlCreateLabel("АУДИОКНИЖНЫЙ КОМБАЙН v14  |  FISH DRAMA 3", 72, 24, 580, 24)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 12, 700, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x2B2118)
@@ -200,7 +204,7 @@ $iY = 132
 
 ; Профиль VRAM
 _MakeLabel("Профиль VRAM (разгрузка MoE-слоев в RAM):", $iRightX, $iY, 356, 18)
-Global $idCmbVram = GUICtrlCreateCombo("", $iRightX, $iY + 18, 356, 24, BitOR($CBS_DROPDOWNLIST, $WS_VSCROLL))
+Global $idCmbVram = GUICtrlCreateCombo("", $iRightX, $iY + 18, 210, 24, BitOR($CBS_DROPDOWNLIST, $WS_VSCROLL))
 GUICtrlSetData($idCmbVram, "Авто|8 ГБ (40 слоев в RAM)|12 ГБ (32 слоя в RAM)|16 ГБ (24 слоя в RAM)|24+ ГБ (4 слоя в RAM)", "Авто")
 GUICtrlSetTip($idCmbVram, "Количество MoE-слоев Drama 3, выгружаемых в оперативную память (--moe-cpu-expert-layers)")
 
@@ -236,26 +240,27 @@ Global $idBtnLlmModel = GUICtrlCreateButton("Обзор...", $iRightX + 284, $iY
 GUICtrlSetTip($idInLlmModel, "GGUF-модель для llama-server (карта персонажей и расстановка тегов)")
 GUICtrlSetTip($idBtnLlmModel, "Выбрать GGUF-модель для тегирования")
 
-$iY += 26
-Global $idChkSkip    = GUICtrlCreateCheckbox("", $iRightX, $iY + 1, 16, 16)
-GUICtrlSetState(-1, $GUI_CHECKED)
-Global $idLblChkSkip = _MakeLabel("Пропускать готовые WAV / теги", $iRightX + 20, $iY + 1, 258, 18)
-GUICtrlSetTip($idChkSkip, "Не перегенерировать уже существующие файлы в tagged\ и wav\ (удобно для докачки)")
+$iY += 36
+Global $idChkAutoQc       = GUICtrlCreateCheckbox("", $iRightX, $iY + 9, 16, 16)
+GUICtrlSetState($idChkAutoQc, $GUI_UNCHECKED)
+Global $idLblChkAutoQc    = _MakeLabel("Авто-QC (CPU)", $iRightX + 20, $iY + 9, 114, 18)
+GUICtrlSetTip($idChkAutoQc, "Автоматически запускать проверку качества WAV через Whisper (CPU) сразу после завершения озвучки")
+GUICtrlSetTip($idLblChkAutoQc, "Автоматически запускать проверку качества WAV через Whisper (CPU) сразу после завершения озвучки")
 
-Global $idBtnCharMap = GUICtrlCreateButton("Карта", $iRightX + 284, $iY + 7, 72, 36)
+Global $idBtnCharMap      = GUICtrlCreateButton("Создать карту", $iRightX + 140, $iY, 106, 36)
+Global $idBtnCharMapClean = GUICtrlCreateButton("Карта готова",  $iRightX + 250, $iY, 106, 36)
 GUICtrlSetBkColor($idBtnCharMap, 0xD4B886)
 GUICtrlSetColor($idBtnCharMap, 0x2B2118)
-GUICtrlSetFont($idBtnCharMap, 9, 700, 0, "Segoe UI")
-GUICtrlSetTip($idBtnCharMap, "Создать или пересоздать карту персонажей без запуска тегирования")
+GUICtrlSetFont($idBtnCharMap, 8.5, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnCharMap, "Проход 1: собрать сырую карту персонажей в characters.txt и открыть для проверки строки (я)")
 
-$iY += 26
-Global $idChkAutoQc    = GUICtrlCreateCheckbox("", $iRightX, $iY + 1, 16, 16)
-GUICtrlSetState(-1, $GUI_UNCHECKED)
-Global $idLblChkAutoQc = _MakeLabel("Авто-QC после озвучки (CPU)", $iRightX + 20, $iY + 1, 258, 18)
-GUICtrlSetTip($idChkAutoQc, "Автоматически запускать проверку качества WAV через Whisper (CPU) сразу после завершения озвучки")
+GUICtrlSetBkColor($idBtnCharMapClean, 0xD4B886)
+GUICtrlSetColor($idBtnCharMapClean, 0x2B2118)
+GUICtrlSetFont($idBtnCharMapClean, 8.5, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnCharMapClean, "Проход 2 (парсер, без LLM): очистить проверенный characters.txt и сохранить characters-final.txt")
 
 ; Кнопки ТЕГИРОВАТЬ / ОЗВУЧИТЬ / СТОП
-$iY += 32
+$iY += 48
 Global $idBtnTag   = GUICtrlCreateButton("ТЕГИРОВАТЬ", $iRightX,       $iY, 126, 36)
 Global $idBtnStart = GUICtrlCreateButton("ОЗВУЧИТЬ",   $iRightX + 132, $iY, 126, 36)
 Global $idBtnStop  = GUICtrlCreateButton("СТОП",       $iRightX + 264, $iY,  92, 36)
@@ -302,7 +307,7 @@ _LoadSettings()
 _UpdateVoiceTooltips()
 GUISetState(@SW_SHOW, $hGUI)
 
-_Log("Комбайн v12 запущен. Рабочая папка: " & $g_sBaseDir)
+_Log("Комбайн v14 запущен. Рабочая папка: " & $g_sBaseDir)
 _CheckEnvironment()
 
 ; === Главный цикл ===
@@ -318,8 +323,6 @@ While 1
 
 		Case $idLblChkSplit
 			If $g_sActiveProjDir = "" Then _ToggleCheckbox($idChkSplit)
-		Case $idLblChkSkip
-			_ToggleCheckbox($idChkSkip)
 		Case $idLblChkAutoQc
 			_ToggleCheckbox($idChkAutoQc)
 
@@ -377,6 +380,10 @@ While 1
 			_SaveSettings()
 			_RunCharMapOnlyPipeline()
 
+		Case $idBtnCharMapClean
+			_SaveSettings()
+			_RunCharMapCleanPipeline()
+
 		Case $idBtnTag
 			_SaveSettings()
 			_RunTaggingPipeline()
@@ -412,45 +419,6 @@ WEnd
 ; ГРАФИКА (GDI+ PNG поверх подложки bg.jpg)
 ; =========================================================
 
-Func _InitBgCanvas()
-	If Not FileExists($g_sImgBg) Then Return
-	Local $hSrc = _GDIPlus_ImageLoadFromFile($g_sImgBg)
-	If @error Or $hSrc = 0 Then Return
-
-	$g_hBgBitmap960 = _GDIPlus_BitmapCreateFromScan0(960, 540)
-	Local $hGfx = _GDIPlus_ImageGetGraphicsContext($g_hBgBitmap960)
-	_GDIPlus_GraphicsSetInterpolationMode($hGfx, 7) ; HighQualityBicubic
-	_GDIPlus_GraphicsDrawImageRect($hGfx, $hSrc, 0, 0, 960, 540)
-
-	_GDIPlus_GraphicsDispose($hGfx)
-	_GDIPlus_ImageDispose($hSrc)
-EndFunc
-
-Func _SetPngOnPic($idPic, $sPngPath, $iX, $iY, $iW, $iH)
-	If Not FileExists($sPngPath) Then Return
-
-	Local $hPng = _GDIPlus_ImageLoadFromFile($sPngPath)
-	If @error Or $hPng = 0 Then Return
-
-	Local $hBmp = _GDIPlus_BitmapCreateFromScan0($iW, $iH)
-	Local $hGfx = _GDIPlus_ImageGetGraphicsContext($hBmp)
-	_GDIPlus_GraphicsSetInterpolationMode($hGfx, 7) ; HighQualityBicubic
-	_GDIPlus_GraphicsSetSmoothingMode($hGfx, 4) ; AntiAlias
-
-	; Подкладываем точный фрагмент фона bg.jpg под прозрачный PNG
-	If $g_hBgBitmap960 Then
-		_GDIPlus_GraphicsDrawImageRectRect($hGfx, $g_hBgBitmap960, $iX, $iY, $iW, $iH, 0, 0, $iW, $iH)
-	EndIf
-	_GDIPlus_GraphicsDrawImageRect($hGfx, $hPng, 0, 0, $iW, $iH)
-
-	Local $hHBitmap = _GDIPlus_BitmapCreateHBITMAPFromBitmap($hBmp)
-	Local $hOld = _SendMessage(GUICtrlGetHandle($idPic), 0x0172, 0, $hHBitmap) ; STM_SETIMAGE, IMAGE_BITMAP
-	If $hOld Then _WinAPI_DeleteObject($hOld)
-
-	_GDIPlus_GraphicsDispose($hGfx)
-	_GDIPlus_BitmapDispose($hBmp)
-	_GDIPlus_ImageDispose($hPng)
-EndFunc
 
 ; =========================================================
 ; ОКНО ПРОСМОТРА И ВЫБОРА ПРОЕКТОВ
@@ -559,7 +527,7 @@ Func _OpenProjectsDialog()
 				Local $sDispTitle = ($sTitle <> "") ? $sTitle : StringRegExpReplace($sSelDir, "^.*\\", "")
 				GUICtrlSetData($idInBook, "[Проект загружен] " & $sDispTitle)
 				_SetSplitControlsLocked(True)
-				GUICtrlSetState($idChkSkip, $GUI_CHECKED)
+				$g_bSkipDone = (IniRead($g_sIniFile, "Stages", "Skip", "1") = "1")
 
 				; Восстанавливаем голоса, модель и сэмплирование из project.ini
 				Local $sPModel  = IniRead($sIni, "Engine", "Model", "")
@@ -622,7 +590,8 @@ EndFunc
 Func _SetActionButtonsState($bRunning)
 	Local $iMainState = $bRunning ? $GUI_DISABLE : $GUI_ENABLE
 	Local $iStopState = $bRunning ? $GUI_ENABLE : $GUI_DISABLE
-	GUICtrlSetState($idBtnCharMap,  $iMainState)
+	GUICtrlSetState($idBtnCharMap,      $iMainState)
+	GUICtrlSetState($idBtnCharMapClean, $iMainState)
 	GUICtrlSetState($idBtnTag,      $iMainState)
 	GUICtrlSetState($idBtnStart,    $iMainState)
 	GUICtrlSetState($idBtnQcRun,    $iMainState)
@@ -784,63 +753,6 @@ Func _Log($sMsg)
 	GUICtrlSendMsg($idEditLog, 0x00B7, 0, 0)
 EndFunc
 
-Func _GetNvidiaVram(ByRef $iTotalMB, ByRef $iUsedMB, ByRef $iFreeMB)
-	$iTotalMB = 0
-	$iUsedMB  = 0
-	$iFreeMB  = 0
-
-	Local $sCmdArgs = " --query-gpu=memory.total,memory.used,memory.free --format=csv,noheader,nounits"
-	Local $iPid = Run("nvidia-smi" & $sCmdArgs, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
-	If $iPid = 0 Then
-		Local $sAltExe = @ProgramFilesDir & "\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
-		If FileExists($sAltExe) Then
-			$iPid = Run('"' & $sAltExe & '"' & $sCmdArgs, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
-		EndIf
-	EndIf
-	If $iPid = 0 Then Return False
-
-	Local $sOut = ""
-	Local $hTimer = TimerInit()
-	While ProcessExists($iPid)
-		$sOut &= StdoutRead($iPid)
-		If TimerDiff($hTimer) > 8000 Then
-			ProcessClose($iPid)
-			Return False
-		EndIf
-		Sleep(20)
-	WEnd
-	$sOut &= StdoutRead($iPid)
-	$sOut = StringReplace($sOut, @CR, "")
-
-	Local $aM = StringRegExp($sOut, "(?m)^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$", 1)
-	If @error Or Not IsArray($aM) Then Return False
-
-	$iTotalMB = Number($aM[0])
-	$iUsedMB  = Number($aM[1])
-	$iFreeMB  = Number($aM[2])
-	If $iTotalMB <= 0 Then Return False
-	Return True
-EndFunc
-
-Func _CheckVramBeforeLaunch($sEngineName)
-	Local $iTotal = 0, $iUsed = 0, $iFree = 0
-	If Not _GetNvidiaVram($iTotal, $iUsed, $iFree) Then
-		_Log("ВНИМАНИЕ: не удалось проверить видеопамять через nvidia-smi перед запуском " & $sEngineName & " - продолжаем без проверки.")
-		Return True
-	EndIf
-
-	_Log("VRAM (nvidia-smi) перед запуском " & $sEngineName & ": занято " & $iUsed & " MiB, свободно " & $iFree & " MiB из " & $iTotal & " MiB.")
-	If $iUsed > $g_iVramUsedLimitMB Then
-		Local $sMsg = "Перед запуском " & $sEngineName & " занято " & $iUsed & " MiB видеопамяти (лимит: " & $g_iVramUsedLimitMB & " MiB)." & @CRLF & _
-				"Свободно: " & $iFree & " MiB из " & $iTotal & " MiB." & @CRLF & @CRLF & _
-				"Закройте программы, использующие видеокарту, и повторите запуск."
-		_Log("ОШИБКА: запуск " & $sEngineName & " остановлен - занято " & $iUsed & " MiB VRAM (лимит " & $g_iVramUsedLimitMB & " MiB, свободно " & $iFree & " MiB).")
-		MsgBox(48, "Видеопамять занята", $sMsg, 0, $hGUI)
-		Return False
-	EndIf
-
-	Return True
-EndFunc
 
 Func _ScanFolders()
 	; 1. Голоса (.wav в voices\)
@@ -1037,7 +949,7 @@ Func _LoadSettings()
 	Else
 		_SetSplitControlsLocked(False, IniRead($g_sIniFile, "Stages", "Split", "1") = "1")
 	EndIf
-	GUICtrlSetState($idChkSkip,   IniRead($g_sIniFile, "Stages", "Skip",   "1") = "1" ? $GUI_CHECKED : $GUI_UNCHECKED)
+	$g_bSkipDone = (IniRead($g_sIniFile, "Stages", "Skip", "1") = "1")
 	GUICtrlSetState($idChkAutoQc, IniRead($g_sIniFile, "Stages", "AutoQc", "0") = "1" ? $GUI_CHECKED : $GUI_UNCHECKED)
 EndFunc
 
@@ -1062,7 +974,7 @@ Func _SaveSettings()
 
 	IniWrite($g_sIniFile, "Stages", "ChunkSize", GUICtrlRead($idInChunkSize))
 	IniWrite($g_sIniFile, "Stages", "Split",  BitAND(GUICtrlRead($idChkSplit),  $GUI_CHECKED) ? "1" : "0")
-	IniWrite($g_sIniFile, "Stages", "Skip",   BitAND(GUICtrlRead($idChkSkip),   $GUI_CHECKED) ? "1" : "0")
+	IniWrite($g_sIniFile, "Stages", "Skip",   $g_bSkipDone ? "1" : "0")
 	IniWrite($g_sIniFile, "Stages", "AutoQc", BitAND(GUICtrlRead($idChkAutoQc), $GUI_CHECKED) ? "1" : "0")
 EndFunc
 
@@ -1082,769 +994,19 @@ EndFunc
 ; =========================================================
 ; КОНВЕРТАЦИЯ ГОЛОСА (MP3 -> WAV)
 ; =========================================================
-Func _AddVoiceFromMp3()
-	Local $sFfmpeg = $g_sBinDir & "\ffmpeg.exe"
-	If Not FileExists($sFfmpeg) Then
-		_Log("ОШИБКА: не найден Bin\ffmpeg.exe")
-		MsgBox(16, "Ошибка", "Не найден Bin\ffmpeg.exe для конвертации.")
-		Return
-	EndIf
-
-	Local $sMp3 = FileOpenDialog("Выберите образец голоса (MP3)", $g_sBaseDir, "Аудио (*.mp3;*.wav;*.m4a;*.ogg)|Все файлы (*.*)", 1)
-	If @error Or $sMp3 = "" Then Return
-
-	Local $sRawName = StringRegExpReplace(StringRegExpReplace($sMp3, "^.*\\", ""), "\.[^.]+$", "")
-	Local $sSafeName = _TranslitSafe($sRawName)
-	If $sSafeName = "" Then $sSafeName = "voice_" & @HOUR & @MIN & @SEC
-
-	Local $sInputName = InputBox("Имя голоса", "Латиницей (для папки voices\):", $sSafeName)
-	If @error Or StringStripWS($sInputName, 3) = "" Then Return
-	$sSafeName = _TranslitSafe($sInputName)
-
-	Local $sOutWav = $g_sVoicesDir & "\" & $sSafeName & ".wav"
-	Local $sOutTxt = $g_sVoicesDir & "\" & $sSafeName & ".txt"
-
-	_Log("Конвертация голоса в WAV (44100 Hz, mono, 16-bit): " & $sSafeName & ".wav ...")
-	Local $sCmd = '"' & $sFfmpeg & '" -y -i "' & $sMp3 & '" -ar 44100 -ac 1 -c:a pcm_s16le "' & $sOutWav & '"'
-	Local $iRet = RunWait($sCmd, $g_sBinDir, @SW_HIDE)
-
-	If $iRet = 0 And FileExists($sOutWav) Then
-		If Not FileExists($sOutTxt) Then
-			Local $sVoiceHint = _
-				"ВАЖНО: Текст в этом файле должен ТОЧНО соответствовать тому, что звучит в аудиозаписи." & @CRLF & _
-				"Все цифры, даты и сокращения пишите буквами (словами)." & @CRLF & _
-				"Ниже - приблизительный текст: сотрите эту памятку и лишнее, затем отредактируйте расшифровку." & @CRLF & _
-				"------------------------------------------------------------" & @CRLF
-			Local $sDraftText = ""
-			If FileExists($g_sWhisperExe) And FileExists($g_sWhisperModel) Then
-				_Log("Whisper: распознавание чернового текста для образца " & $sSafeName & ".wav ...")
-				GUICtrlSetData($idLblStatus, "Whisper: черновая расшифровка образца голоса " & $sSafeName & "...")
-				GUICtrlSetData($idLblTimer, "")
-				$g_bStopRequested = False
-				$sDraftText = _QcRunWhisper($sOutWav, @TempDir & "\voice_draft_" & $sSafeName)
-				GUICtrlSetData($idLblStatus, "Готов к работе")
-				If $sDraftText <> "" Then
-					_Log("Черновик текста от Whisper записан в " & $sSafeName & ".txt")
-				Else
-					_Log("ВНИМАНИЕ: Whisper не вернул текст для образца " & $sSafeName & ".wav - впишите текст вручную.")
-				EndIf
-			Else
-				_Log("Whisper недоступен - создана заготовка " & $sSafeName & ".txt без черновой расшифровки.")
-			EndIf
-			Local $sOutBody = $sVoiceHint & (($sDraftText <> "") ? $sDraftText : "(впишите сюда текст из аудиозаписи)")
-			_WriteUtf8NoBom($sOutTxt, $sOutBody)
-		EndIf
-		_Log("Голос успешно добавлен: " & $sSafeName & ".wav")
-		Local $sPrevM = GUICtrlRead($idCmbVoiceMale)
-		Local $sPrevF = GUICtrlRead($idCmbVoiceFemale)
-		_ScanFolders()
-		GUICtrlSetData($idCmbVoiceAuthor, $sSafeName)
-		If $sPrevM <> "" Then GUICtrlSetData($idCmbVoiceMale,   $sPrevM)
-		If $sPrevF <> "" Then GUICtrlSetData($idCmbVoiceFemale, $sPrevF)
-		_UpdateVoiceTooltips()
-		ShellExecute($sOutTxt) ; Сразу открываем .txt, чтобы вписать расшифровку
-	Else
-		_Log("ОШИБКА: ffmpeg не смог сконвертировать файл (код " & $iRet & ")")
-	EndIf
-EndFunc
 
 ; =========================================================
 ; ТРАНСЛИТЕРАЦИЯ И ОЧИСТКА ИМЁН (ASCII для CLI)
 ; =========================================================
-Func _TranslitSafe($sText, $iMaxLen = 45)
-	Local $aRu = ["а","б","в","г","д","е","ё","ж","з","и","й","к","л","м","н","о","п","р","с","т","у","ф","х","ц","ч","ш","щ","ъ","ы","ь","э","ю","я", _
-			"А","Б","В","Г","Д","Е","Ё","Ж","З","И","Й","К","Л","М","Н","О","П","Р","С","Т","У","Ф","Х","Ц","Ч","Ш","Щ","Ъ","Ы","Ь","Э","Ю","Я"]
-	Local $aEn = ["a","b","v","g","d","e","yo","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","kh","ts","ch","sh","shch","","y","","e","yu","ya", _
-			"A","B","V","G","D","E","Yo","Zh","Z","I","Y","K","L","M","N","O","P","R","S","T","U","F","Kh","Ts","Ch","Sh","Shch","","Y","","E","Yu","Ya"]
-
-	For $i = 0 To UBound($aRu) - 1
-		$sText = StringReplace($sText, $aRu[$i], $aEn[$i], 0, 1)
-	Next
-
-	; Заменяем всё, кроме латиницы, цифр и дефиса, на подчеркивание
-	$sText = StringRegExpReplace($sText, "[^A-Za-z0-9\-]+", "_")
-	$sText = StringRegExpReplace($sText, "^_+|_+$", "")
-	If StringLen($sText) > $iMaxLen Then $sText = StringLeft($sText, $iMaxLen)
-	Return $sText
-EndFunc
 
 ; =========================================================
 ; РАСПАКОВКА .FB2.ZIP ЧЕРЕЗ 7za.exe
 ; =========================================================
-Func _ExtractFb2FromZip($sZipPath, $sTargetDir)
-	Local $s7za = $g_sBinDir & "\7za.exe"
-	If Not FileExists($s7za) Then
-		_Log("ОШИБКА: не найден Bin\7za.exe для распаковки " & $sZipPath)
-		Return ""
-	EndIf
-
-	If FileExists($sTargetDir) Then DirRemove($sTargetDir, 1)
-	DirCreate($sTargetDir)
-
-	Local $sCmd = '"' & $s7za & '" e -y "' & $sZipPath & '" -o"' & $sTargetDir & '" *.fb2'
-	Local $iRet = RunWait($sCmd, $g_sBinDir, @SW_HIDE)
-	If $iRet <> 0 Then
-		_Log("ОШИБКА: 7za.exe завершился с кодом " & $iRet)
-		Return ""
-	EndIf
-
-	Local $aFb2 = _FileListToArray($sTargetDir, "*.fb2", $FLTA_FILES)
-	If @error Or $aFb2[0] = 0 Then
-		_Log("ОШИБКА: внутри архива не найден .fb2 файл.")
-		Return ""
-	EndIf
-
-	Return $sTargetDir & "\" & $aFb2[1]
-EndFunc
 
 ; =========================================================
 ; ПОДГОТОВКА ПРОЕКТА И НАРЕЗКА КНИГИ (.FB2 / .FB2.ZIP / .TXT)
 ; =========================================================
 
-Func _PrepareAndSplitBook()
-	Local $bDoSplit = (BitAND(GUICtrlRead($idChkSplit), $GUI_CHECKED) = $GUI_CHECKED)
-
-	; Если работаем с загруженным проектом без перенарезки (исходный .fb2.zip не требуется)
-	If Not $bDoSplit And $g_sActiveProjDir <> "" And FileExists($g_sActiveProjDir & "\project.ini") Then
-		DirCreate($g_sActiveProjDir & "\chunks")
-		DirCreate($g_sActiveProjDir & "\tagged")
-		DirCreate($g_sActiveProjDir & "\wav")
-		DirCreate($g_sActiveProjDir & "\mp3")
-		_Log("Продолжение проекта без исходного файла (нарезка пропущена): " & $g_sActiveProjDir)
-		Return $g_sActiveProjDir
-	EndIf
-
-	Local $sBookPath = StringStripWS(GUICtrlRead($idInBook), 3)
-	If StringLeft($sBookPath, 17) = "[Проект загружен]" Then
-		If $bDoSplit Then
-			_Log("ОШИБКА: для перенарезки книги выберите исходный файл (.fb2 / .fb2.zip / .txt) через «Обзор...» или снимите галочку «Нарезать книгу».")
-			Return ""
-		EndIf
-		If $g_sActiveProjDir <> "" And FileExists($g_sActiveProjDir) Then
-			Return $g_sActiveProjDir
-		EndIf
-		_Log("ОШИБКА: папка загруженного проекта не найдена.")
-		Return ""
-	EndIf
-
-	If $sBookPath = "" Or Not FileExists($sBookPath) Then
-		_Log("ОШИБКА: не выбран файл книги или файл не существует.")
-		Return ""
-	EndIf
-
-	Local $sOutBase = $g_sOutputDir
-
-	Local $iMaxChunk = Number(GUICtrlRead($idInChunkSize))
-	If $iMaxChunk < 200 Then $iMaxChunk = 700
-
-	Local $sFileName = StringRegExpReplace($sBookPath, "^.*\\", "")
-	Local $sBaseName = StringRegExpReplace($sFileName, "(?i)\.fb2\.zip$|\.(fb2|zip|txt)$", "")
-	Local $sSafeProj = _TranslitSafe($sBaseName, 45)
-	If $sSafeProj = "" Then $sSafeProj = "book_" & @YEAR & @MON & @MDAY
-
-	Local $sProjDir   = $sOutBase & "\" & $sSafeProj
-	Local $sChunksDir = $sProjDir & "\chunks"
-	Local $sTaggedDir = $sProjDir & "\tagged"
-	Local $sWavDir    = $sProjDir & "\wav"
-	Local $sMp3Dir    = $sProjDir & "\mp3"
-	Local $sTempDir   = $sProjDir & "\temp_fb2"
-	Local $sProjIni   = $sProjDir & "\project.ini"
-
-	DirCreate($sChunksDir)
-	DirCreate($sTaggedDir)
-	DirCreate($sWavDir)
-	DirCreate($sMp3Dir)
-
-	If Not $bDoSplit Then
-		If FileExists($sProjIni) Then
-			$g_sActiveProjDir = $sProjDir
-			_SetSplitControlsLocked(True)
-			_SaveSettings()
-		EndIf
-		_Log("Нарезка пропущена (галочка снята). Папка проекта: " & $sProjDir)
-		Return $sProjDir
-	EndIf
-
-	Local $iExistingChunks = _CountFiles($sChunksDir, "*.txt")
-	If $iExistingChunks > 0 Then
-		Local $iSplitAns = MsgBox(35, "Нарезка книги", _
-				"В папке проекта уже есть нарезка (" & $iExistingChunks & " кусков)." & @CRLF & @CRLF & _
-				"Да - перенарезать книгу заново (текущие файлы в chunks\ будут заменены)" & @CRLF & _
-				"Нет - оставить текущую нарезку и продолжить работу с ней" & @CRLF & _
-				"Отмена - прервать операцию", 0, $hGUI)
-		If $iSplitAns = 2 Then ; Cancel
-			_Log("Операция отменена пользователем (нарезка уже существует).")
-			Return SetError(2, 0, "")
-		ElseIf $iSplitAns = 7 Then ; No -> keep existing chunks
-			If FileExists($sProjIni) Then
-				$g_sActiveProjDir = $sProjDir
-				_SetSplitControlsLocked(True)
-				_SaveSettings()
-			EndIf
-			_Log("Использована существующая нарезка (" & $iExistingChunks & " кусков): " & $sProjDir)
-			Return $sProjDir
-		EndIf
-		_Log("Подтверждена перенарезка книги (старые файлы в chunks\ будут заменены)...")
-	EndIf
-
-	$g_sActiveProjDir = ""
-	Local $sSourceFile = $sBookPath
-	Local $bIsFb2 = False
-
-	If StringRegExp($sBookPath, "(?i)\.zip$") Then
-		_Log("Распаковка архива через 7za.exe...")
-		$sSourceFile = _ExtractFb2FromZip($sBookPath, $sTempDir)
-		If $sSourceFile = "" Then Return ""
-		$bIsFb2 = True
-	ElseIf StringRegExp($sBookPath, "(?i)\.fb2$") Then
-		$bIsFb2 = True
-	EndIf
-
-	Local $sRawText = _ReadTextAutoEncoding($sSourceFile)
-	If $sRawText = "" Then
-		_Log("ОШИБКА: не удалось прочитать текст из " & $sSourceFile)
-		Return ""
-	EndIf
-
-	FileDelete($sChunksDir & "\*.txt")
-
-	Local $sOrigTitle = $sBaseName
-	Local $iTotalChunks = 0
-	Local $iTotalChapters = 0
-
-	If $bIsFb2 Then
-		; 1. Собираем авторов, название и аннотацию из <title-info>
-		Local $sAuthorsJoined = ""
-		Local $aAuthorNorms[0]
-		Local $sAnnotNorm = ""
-		Local $aTitleInfo = StringRegExp($sRawText, "(?is)<title-info[^>]*>(.*?)</title-info>", 1)
-		If IsArray($aTitleInfo) Then
-			Local $sTI = $aTitleInfo[0]
-			Local $aTitle = StringRegExp($sTI, "(?is)<book-title[^>]*>(.*?)</book-title>", 1)
-			If IsArray($aTitle) Then $sOrigTitle = _StripTagsInline($aTitle[0], False)
-
-			Local $aAnnot = StringRegExp($sTI, "(?is)<annotation[^>]*>(.*?)</annotation>", 1)
-			If IsArray($aAnnot) Then $sAnnotNorm = _NormCmp(_StripTagsInline($aAnnot[0], False))
-
-			Local $aAuthors = StringRegExp($sTI, "(?is)<author[^>]*>(.*?)</author>", 3)
-			If IsArray($aAuthors) Then
-				For $a = 0 To UBound($aAuthors) - 1
-					Local $sFn = "", $sLn = "", $sNick = ""
-					Local $mFn = StringRegExp($aAuthors[$a], "(?is)<first-name[^>]*>(.*?)</first-name>", 1)
-					If IsArray($mFn) Then $sFn = _StripTagsInline($mFn[0], False)
-					Local $mLn = StringRegExp($aAuthors[$a], "(?is)<last-name[^>]*>(.*?)</last-name>", 1)
-					If IsArray($mLn) Then $sLn = _StripTagsInline($mLn[0], False)
-					Local $mNk = StringRegExp($aAuthors[$a], "(?is)<nickname[^>]*>(.*?)</nickname>", 1)
-					If IsArray($mNk) Then $sNick = _StripTagsInline($mNk[0], False)
-
-					Local $sOne = StringStripWS($sFn & " " & $sLn, 3)
-					If $sOne = "" Then $sOne = $sNick
-					If $sOne <> "" Then
-						If $sAuthorsJoined <> "" Then $sAuthorsJoined &= ", "
-						$sAuthorsJoined &= $sOne
-						_ArrayAdd($aAuthorNorms, _NormCmp($sOne))
-						If $sFn <> "" And $sLn <> "" Then _ArrayAdd($aAuthorNorms, _NormCmp($sLn & " " & $sFn))
-					EndIf
-				Next
-				If $sAuthorsJoined <> "" Then _ArrayAdd($aAuthorNorms, _NormCmp($sAuthorsJoined))
-			EndIf
-		EndIf
-
-		; 2. Берём первый <body> (игнорируя <body name="notes"> в конце)
-		Local $aBody = StringRegExp($sRawText, "(?is)<body(?:\s[^>]*)?>(.*?)</body>", 1)
-		Local $sBody = IsArray($aBody) ? $aBody[0] : $sRawText
-
-		; 3. Проверяем <epigraph> в <body> до первой <section> (посвящения к книге)
-		Local $sBodyEpigraph = ""
-		Local $iFirstSec = StringInStr($sBody, "<section")
-		If $iFirstSec > 1 Then
-			Local $sPreBody = StringLeft($sBody, $iFirstSec - 1)
-			Local $aPreEpi = StringRegExp($sPreBody, "(?is)<epigraph[^>]*>(.*?)</epigraph>", 3)
-			If IsArray($aPreEpi) Then
-				For $e = 0 To UBound($aPreEpi) - 1
-					Local $sFmtEpi = _FormatEpigraph($aPreEpi[$e])
-					If $sFmtEpi <> "" Then
-						If $sBodyEpigraph <> "" Then $sBodyEpigraph &= @CRLF
-						$sBodyEpigraph &= $sFmtEpi
-					EndIf
-				Next
-			EndIf
-		EndIf
-
-		; 4. Собираем гарантированное вступление книги
-		Local $sBookIntro = ""
-		If $sAuthorsJoined <> "" Then $sBookIntro &= _EnsureDot($sAuthorsJoined) & @CRLF & "[pause]" & @CRLF
-		If $sOrigTitle <> ""     Then $sBookIntro &= _EnsureDot($sOrigTitle) & @CRLF & "[long pause]"
-		If $sBodyEpigraph <> ""  Then $sBookIntro &= @CRLF & $sBodyEpigraph
-
-		; 5. Извлекаем листовые секции с поддержкой вложенных <section> (Часть -> Глава)
-		Local $aSections[0]
-		_ExtractFb2Sections($sBody, $aSections, "", True)
-		If UBound($aSections) = 0 Then
-			_ArrayAdd($aSections, $sBody)
-		EndIf
-
-		For $i = 0 To UBound($aSections) - 1
-			Local $sSecText = _CleanXmlText($aSections[$i])
-			If StringLen($sSecText) < 20 Then ContinueLoop
-
-			; Пропуск служебных секций с копирайтом (ЛитРес и т.п.)
-			If StringLen($sSecText) < 350 And StringRegExp($sSecText, "(?i)(правообладател|использование материала|все права защищены|без разрешения автора|litres\.ru|литрес)") Then
-				ContinueLoop
-			EndIf
-
-			$iTotalChapters += 1
-			If $iTotalChapters = 1 Then
-				$sSecText = _StripHeaderDuplicates($sSecText, $aAuthorNorms, $sOrigTitle, $sAnnotNorm)
-				If $sBookIntro <> "" Then $sSecText = $sBookIntro & @CRLF & $sSecText
-			EndIf
-
-			Local $aChunks = _SplitTextBySentences($sSecText, $iMaxChunk)
-			For $j = 0 To UBound($aChunks) - 1
-				$iTotalChunks += 1
-				Local $sChunkFile = $sChunksDir & "\" & StringFormat("%02d_%03d.txt", $iTotalChapters, $j + 1)
-				_WriteUtf8NoBom($sChunkFile, $aChunks[$j])
-			Next
-		Next
-	Else
-		$iTotalChapters = 1
-		Local $sCleanTxt = StringReplace($sRawText, ChrW(0x00A0), " ")
-		$sCleanTxt = StringReplace($sCleanTxt, ChrW(0x2014), "-")
-		$sCleanTxt = StringReplace($sCleanTxt, ChrW(0x2013), "-")
-		$sCleanTxt = _ApplyPlainTextHeuristics($sCleanTxt)
-		Local $aChunks = _SplitTextBySentences($sCleanTxt, $iMaxChunk)
-		For $j = 0 To UBound($aChunks) - 1
-			$iTotalChunks += 1
-			Local $sChunkFile = $sChunksDir & "\" & StringFormat("01_%03d.txt", $j + 1)
-			_WriteUtf8NoBom($sChunkFile, $aChunks[$j])
-		Next
-	EndIf
-
-	IniWrite($sProjIni, "Project", "OriginalTitle", $sOrigTitle)
-	IniWrite($sProjIni, "Project", "SafeName", $sSafeProj)
-	IniWrite($sProjIni, "Project", "SourceFile", $sBookPath)
-	IniWrite($sProjIni, "Project", "Chapters", $iTotalChapters)
-	IniWrite($sProjIni, "Project", "TotalChunks", $iTotalChunks)
-	IniWrite($sProjIni, "Project", "MaxChunkSize", $iMaxChunk)
-
-	$g_sActiveProjDir = $sProjDir
-	_SetSplitControlsLocked(True)
-	_SaveSettings()
-
-	_Log("Проект готов: " & $sOrigTitle & " (" & $sSafeProj & ")")
-	_Log("Глав: " & $iTotalChapters & " | Кусков: " & $iTotalChunks & " -> " & $sChunksDir)
-	Return $sProjDir
-EndFunc
-
-; Рекурсивный разбор вложенных <section> с переносом заголовка родительской части в первую главу
-Func _ExtractFb2Sections($sXml, ByRef $aOut, $sPrefix, $bIsRoot = False)
-	Local $aChildren[0]
-	Local $iPos = 1
-	Local $iDepth = 0
-	Local $iOpenEnd = 0
-	Local $iFirstChildStart = 0
-
-	While 1
-		Local $aM = StringRegExp($sXml, "(?i)(<(/?)section(?:\s[^>]*)?>)", 1, $iPos)
-		Local $iErr = @error
-		Local $iNextPos = @extended
-		If $iErr Or Not IsArray($aM) Or $iNextPos <= $iPos Then ExitLoop
-
-		Local $iTagStart = $iNextPos - StringLen($aM[0])
-
-		If $aM[1] = "" Then
-			If $iDepth = 0 Then
-				$iOpenEnd = $iNextPos
-				If $iFirstChildStart = 0 Then $iFirstChildStart = $iTagStart
-			EndIf
-			$iDepth += 1
-		Else
-			If $iDepth > 0 Then
-				$iDepth -= 1
-				If $iDepth = 0 Then
-					_ArrayAdd($aChildren, StringMid($sXml, $iOpenEnd, $iTagStart - $iOpenEnd))
-				EndIf
-			EndIf
-		EndIf
-
-		$iPos = $iNextPos
-	WEnd
-
-	; Листовая секция (внутри нет других <section>)
-	If UBound($aChildren) = 0 Then
-		If StringLen(_StripTagsInline($sXml, False)) > 0 Then
-			_ArrayAdd($aOut, $sPrefix & $sXml)
-		EndIf
-		Return
-	EndIf
-
-	; Контейнерная секция (переносим заголовок только для вложенных <section>, но не для <body>)
-	Local $sCarry = $sPrefix
-	If Not $bIsRoot Then
-		Local $sHead = ($iFirstChildStart > 1) ? StringLeft($sXml, $iFirstChildStart - 1) : ""
-		If StringRegExp($sHead, "(?i)<(title|epigraph|subtitle)\b") Then
-			$sCarry &= $sHead
-		EndIf
-	EndIf
-
-	For $i = 0 To UBound($aChildren) - 1
-		Local $iCountBefore = UBound($aOut)
-		_ExtractFb2Sections($aChildren[$i], $aOut, $sCarry, False)
-		If UBound($aOut) > $iCountBefore Then $sCarry = ""
-	Next
-EndFunc
-
-Func _CleanXmlText($sXml)
-	Local $aMatch, $sInner, $sRep
-
-	; 0. Нормализация неразрывных пробелов, тире и сырых переносов XML (pretty-print)
-	$sXml = StringReplace($sXml, ChrW(0x00A0), " ")
-	$sXml = StringReplace($sXml, "&nbsp;", " ")
-	$sXml = StringReplace($sXml, ChrW(0x2014), "-")
-	$sXml = StringReplace($sXml, ChrW(0x2013), "-")
-	$sXml = StringReplace($sXml, "&mdash;", "-")
-	$sXml = StringReplace($sXml, "&ndash;", "-")
-	$sXml = StringRegExpReplace($sXml, "[\r\n\t]+", " ")
-
-	; 1. Вырезаем ссылки на сноски (<a ... type="note">...</a> и цифровые/звездочные сноски)
-	$sXml = StringRegExpReplace($sXml, '(?is)<a\b[^>]*type\s*=\s*["'']note["''][^>]*>.*?</a>', "")
-	$sXml = StringRegExpReplace($sXml, "(?is)<a\b[^>]*>\s*(\[?\d+\]?|\*+)\s*</a>", "")
-
-	; 2. Убираем пустые инлайн-теги (например <emphasis> </emphasis>)
-	$sXml = StringRegExpReplace($sXml, "(?is)<(emphasis|strong|underline|style|code|sub|sup|strikethrough)(?:\s[^>]*)?>\s*</\1>", "")
-
-	; 3. Пустые абзацы <p></p> и <empty-line/> -> [long pause]
-	$sXml = StringRegExpReplace($sXml, "(?is)<p(?:\s[^>]*)?>\s*</p>", @CRLF & "[long pause]" & @CRLF)
-	$sXml = StringRegExpReplace($sXml, "(?i)<empty-line\s*/?>", @CRLF & "[long pause]" & @CRLF)
-
-	; 4. <title> -> маркер [[SEC_TITLE]] (для отлова дублей ниже) + точка + [long pause]
-	While 1
-		$aMatch = StringRegExp($sXml, "(?is)(<title[^>]*>(.*?)</title>)", 1)
-		If Not IsArray($aMatch) Then ExitLoop
-		$sInner = _StripTagsInline($aMatch[1], True)
-		$sRep = ($sInner <> "") ? (@CRLF & "[[SEC_TITLE]]" & $sInner & @CRLF & "[long pause]" & @CRLF) : ""
-		$sXml = StringReplace($sXml, $aMatch[0], $sRep, 1)
-	WEnd
-
-	; 5. <subtitle> -> точка + [pause]
-	While 1
-		$aMatch = StringRegExp($sXml, "(?is)(<subtitle[^>]*>(.*?)</subtitle>)", 1)
-		If Not IsArray($aMatch) Then ExitLoop
-		$sInner = _StripTagsInline($aMatch[1], True)
-		$sRep = ($sInner <> "") ? (@CRLF & $sInner & @CRLF & "[pause]" & @CRLF) : ""
-		$sXml = StringReplace($sXml, $aMatch[0], $sRep, 1)
-	WEnd
-
-	; 6. <epigraph> -> [thoughtful], <text-author> с [pause], в конце [long pause]
-	While 1
-		$aMatch = StringRegExp($sXml, "(?is)(<epigraph[^>]*>(.*?)</epigraph>)", 1)
-		If Not IsArray($aMatch) Then ExitLoop
-		$sRep = _FormatEpigraph($aMatch[1])
-		If $sRep <> "" Then $sRep = @CRLF & $sRep & @CRLF
-		$sXml = StringReplace($sXml, $aMatch[0], $sRep, 1)
-	WEnd
-
-	; 7. Открывающие и закрывающие <p>/<v>/<cite> дают перенос строки (защита от голого текста Самиздата)
-	$sXml = StringRegExpReplace($sXml, "(?i)</?(p|v|cite)(?:\s[^>]*)?>", @CRLF)
-	$sXml = StringRegExpReplace($sXml, "<[^>]+>", "")
-
-	; 8. Сущности XML
-	$sXml = StringReplace($sXml, "&quot;", '"')
-	$sXml = StringReplace($sXml, "&laquo;", '"')
-	$sXml = StringReplace($sXml, "&raquo;", '"')
-	$sXml = StringReplace($sXml, "&amp;", "&")
-	$sXml = StringReplace($sXml, "&lt;", "<")
-	$sXml = StringReplace($sXml, "&gt;", ">")
-
-	; 9. Чистка пробелов и эвристики для плоского текста
-	$sXml = StringRegExpReplace($sXml, "[ \t]+", " ")
-	$sXml = StringRegExpReplace($sXml, "(?m)^[ \t]+|[ \t]+$", "")
-	$sXml = StringRegExpReplace($sXml, "(\r?\n){2,}", @CRLF)
-
-	Return _ApplyPlainTextHeuristics($sXml)
-EndFunc
-
-Func _FormatEpigraph($sEpi)
-	$sEpi = StringReplace($sEpi, ChrW(0x00A0), " ")
-	$sEpi = StringReplace($sEpi, ChrW(0x2014), "-")
-	$sEpi = StringReplace($sEpi, ChrW(0x2013), "-")
-	$sEpi = StringRegExpReplace($sEpi, "[\r\n\t]+", " ")
-	$sEpi = StringRegExpReplace($sEpi, "(?is)<text-author[^>]*>(.*?)</text-author>", @CRLF & "[pause] $1" & @CRLF)
-	$sEpi = StringRegExpReplace($sEpi, "(?i)</?(p|v)(?:\s[^>]*)?>", @CRLF)
-	$sEpi = StringRegExpReplace($sEpi, "<[^>]+>", "")
-	$sEpi = StringRegExpReplace($sEpi, "[ \t]+", " ")
-	$sEpi = StringRegExpReplace($sEpi, "(?m)^[ \t]+|[ \t]+$", "")
-	$sEpi = StringRegExpReplace($sEpi, "(\r?\n){2,}", @CRLF)
-	$sEpi = StringStripWS($sEpi, 3)
-	If $sEpi = "" Then Return ""
-	Return "[thoughtful] " & $sEpi & @CRLF & "[long pause]"
-EndFunc
-
-Func _StripTagsInline($sText, $bEnsureDot = False)
-	$sText = StringReplace($sText, ChrW(0x00A0), " ")
-	$sText = StringReplace($sText, "&nbsp;", " ")
-	$sText = StringReplace($sText, ChrW(0x2014), "-")
-	$sText = StringReplace($sText, ChrW(0x2013), "-")
-	$sText = StringRegExpReplace($sText, "(?i)</(p|v)>", ". ")
-	$sText = StringRegExpReplace($sText, "<[^>]+>", "")
-	$sText = StringReplace($sText, "&quot;", '"')
-	$sText = StringReplace($sText, "&laquo;", '"')
-	$sText = StringReplace($sText, "&raquo;", '"')
-	$sText = StringReplace($sText, "&amp;", "&")
-	$sText = StringRegExpReplace($sText, "\s+", " ")
-	$sText = StringRegExpReplace($sText, "([.!?…])\.", "$1")
-	$sText = StringStripWS($sText, 3)
-	If $bEnsureDot Then $sText = _EnsureDot($sText)
-	Return $sText
-EndFunc
-
-Func _EnsureDot($sText)
-	$sText = StringStripWS($sText, 3)
-	If $sText <> "" And Not StringRegExp($sText, "[.!?…]$") Then $sText &= "."
-	Return $sText
-EndFunc
-
-Func _NormCmp($sText)
-	$sText = StringLower(StringStripWS($sText, 3))
-	$sText = StringRegExpReplace($sText, "[^a-zа-яё0-9]+", " ")
-	Return StringStripWS($sText, 3)
-EndFunc
-
-Func _StripHeaderDuplicates($sText, $aAuthorNorms, $sTitle, $sAnnotNorm = "")
-	Local $sNormT = _NormCmp($sTitle)
-	Local $aLines = StringSplit(StringReplace($sText, @CR, ""), @LF, 2)
-	Local $iStart = 0
-	Local $iChecked = 0
-
-	For $i = 0 To UBound($aLines) - 1
-		Local $sLine = StringStripWS($aLines[$i], 3)
-		If $sLine = "" Or $sLine = "[long pause]" Or $sLine = "[pause]" Then
-			If $iChecked > 0 Then $iStart = $i + 1
-			ContinueLoop
-		EndIf
-
-		$iChecked += 1
-		If $iChecked > 15 Then ExitLoop
-
-		Local $bSkip = False
-		Local $sNorm = _NormCmp($sLine)
-
-		; 1. Дубль названия книги
-		If $sNormT <> "" And $sNorm = $sNormT Then $bSkip = True
-
-		; 2. Дубль имени автора (в любом порядке или соавторы целиком)
-		If Not $bSkip And IsArray($aAuthorNorms) Then
-			For $a = 0 To UBound($aAuthorNorms) - 1
-				If $aAuthorNorms[$a] <> "" And $sNorm = $aAuthorNorms[$a] Then
-					$bSkip = True
-					ExitLoop
-				EndIf
-			Next
-		EndIf
-
-		; 3. Служебная шапка Самиздата (Origin, Создан, Глава: Жанр)
-		If Not $bSkip And StringRegExp($sLine, "(?i)^(origin\s*:|создан\s*:|изменен\s*:|раздел\s*:|глава\s*:\s*[а-яёa-z]|https?://)") Then
-			$bSkip = True
-		EndIf
-
-		; 4. Аннотация из <title-info> (целиком или отдельными абзацами)
-		If Not $bSkip And $sAnnotNorm <> "" And StringLen($sNorm) >= 15 Then
-			If $sNorm = $sAnnotNorm Or StringInStr($sAnnotNorm, $sNorm) > 0 Then
-				$bSkip = True
-			EndIf
-		EndIf
-
-		If $bSkip Then
-			$iStart = $i + 1
-		Else
-			ExitLoop
-		EndIf
-	Next
-
-	Local $sOut = ""
-	For $i = $iStart To UBound($aLines) - 1
-		If $sOut <> "" Then $sOut &= @CRLF
-		$sOut &= $aLines[$i]
-	Next
-	Return StringStripWS($sOut, 3)
-EndFunc
-
-Func _ApplyPlainTextHeuristics($sText)
-	Local $aLines = StringSplit(StringReplace($sText, @CR, ""), @LF, 2)
-	Local $iCount = UBound($aLines)
-	Local $sOut = ""
-	Local $sLastTitleNorm = ""
-	Local $iTitleWindow = 0
-
-	For $i = 0 To $iCount - 1
-		Local $sLine = StringStripWS($aLines[$i], 3)
-		If $sLine = "" Then ContinueLoop
-
-		; Обработка маркера заголовка секции [[SEC_TITLE]]
-		If StringLeft($sLine, 13) = "[[SEC_TITLE]]" Then
-			$sLine = StringTrimLeft($sLine, 13)
-			$sLastTitleNorm = _NormCmp($sLine)
-			$iTitleWindow = 2
-			If $sOut <> "" Then $sOut &= @CRLF
-			$sOut &= $sLine
-			ContinueLoop
-		EndIf
-
-		; Проверка дубля заголовка главы в следующих 1-2 строках (например, Elib2Ebook)
-		If $iTitleWindow > 0 And $sLastTitleNorm <> "" And $sLine <> "[long pause]" And $sLine <> "[pause]" Then
-			Local $sCurNorm = _NormCmp($sLine)
-			If $sCurNorm = $sLastTitleNorm Then
-				$iTitleWindow = 0
-				ContinueLoop
-			EndIf
-			; Проверка, не разбит ли дубль заголовка на две соседние строки
-			If $i + 1 < $iCount Then
-				Local $sNextLine = StringStripWS($aLines[$i + 1], 3)
-				If $sNextLine <> "" And $sNextLine <> "[long pause]" And $sNextLine <> "[pause]" Then
-					If _NormCmp($sLine & " " & $sNextLine) = $sLastTitleNorm Then
-						$i += 1
-						$iTitleWindow = 0
-						ContinueLoop
-					EndIf
-				EndIf
-			EndIf
-			$iTitleWindow = 0
-		EndIf
-
-		; 1. Отбивки сцен (* * *, ***, ---, ___, ~ ~ ~, ===) -> [long pause]
-		If StringRegExp($sLine, "^([\*\~=#·•]\s*){2,}$|^([\-_]\s*){3,}$") Then
-			$sLine = "[long pause]"
-		; 2. Заголовки глав в обычных <p> (до 60 симв., не диалог, не "Глава: Жанр")
-		ElseIf StringLen($sLine) <= 60 And StringLeft($sLine, 1) <> "-" And Not StringRegExp($sLine, "(?i)^глава\s*:\s*[а-яёa-z]") Then
-			If StringRegExp($sLine, "(?i)^(глава|часть|книга|пролог|эпилог|интерлюдия|вступление|послесловие|предисловие)(?:[\s.:-]|$)") Or _
-					StringRegExp($sLine, "^([IVXLCDM]+|\d+)\.?$") Then
-				$sLine = _EnsureDot($sLine) & @CRLF & "[long pause]"
-			EndIf
-		EndIf
-
-		If $sOut <> "" Then $sOut &= @CRLF
-		$sOut &= $sLine
-	Next
-
-	; Схлопываем подряд идущие [long pause] и убираем висящие паузы в начале/конце секции
-	$sOut = StringRegExpReplace($sOut, "(?i)(\[long pause\]\r?\n){2,}", "[long pause]" & @CRLF)
-	$sOut = StringRegExpReplace($sOut, "(?i)^(\[(long )?pause\]\r?\n)+", "")
-	$sOut = StringRegExpReplace($sOut, "(?i)(\r?\n\[(long )?pause\])+$", "")
-	Return StringStripWS($sOut, 3)
-EndFunc
-
-Func _SplitTextBySentences($sText, $iMaxLen)
-	Local $sNorm = StringReplace($sText, @CRLF, @LF)
-	$sNorm = StringReplace($sNorm, @CR, @LF)
-	Local $aLines = StringSplit($sNorm, @LF, 2)
-
-	Local $aOut[0]
-	Local $sCur = ""
-
-	For $i = 0 To UBound($aLines) - 1
-		Local $sLine = StringStripWS($aLines[$i], 3)
-		If $sLine = "" Then ContinueLoop
-
-		If StringLen($sLine) <= $iMaxLen Then
-			If $sCur = "" Then
-				$sCur = $sLine
-			ElseIf StringLen($sCur) + 2 + StringLen($sLine) <= $iMaxLen Then
-				$sCur &= @CRLF & $sLine
-			Else
-				_ArrayAdd($aOut, $sCur)
-				$sCur = $sLine
-			EndIf
-		Else
-			Local $aSents = StringRegExp($sLine, "(?s)[^.!?]+[.!?]+|[^.!?]+$", 3)
-			If Not IsArray($aSents) Then
-				Dim $aSents[1] = [$sLine]
-			EndIf
-
-			For $j = 0 To UBound($aSents) - 1
-				Local $sSent = StringStripWS($aSents[$j], 3)
-				If $sSent = "" Then ContinueLoop
-
-				Local $sSep = ($j = 0) ? @CRLF : " "
-				If $sCur = "" Then
-					$sCur = $sSent
-				ElseIf StringLen($sCur) + StringLen($sSep) + StringLen($sSent) <= $iMaxLen Then
-					$sCur &= $sSep & $sSent
-				Else
-					_ArrayAdd($aOut, $sCur)
-					$sCur = $sSent
-				EndIf
-			Next
-		EndIf
-	Next
-
-	If $sCur <> "" Then _ArrayAdd($aOut, $sCur)
-	Return $aOut
-EndFunc
-
-Func _ReadTextAutoEncoding($sFilePath)
-	Local $hFile = FileOpen($sFilePath, 256)
-	If $hFile = -1 Then Return ""
-	Local $sText = FileRead($hFile)
-	FileClose($hFile)
-
-	; Убираем возможный UTF-8 BOM
-	If StringLeft($sText, 1) = ChrW(0xFEFF) Then $sText = StringTrimLeft($sText, 1)
-
-	If StringRegExp(StringLeft($sText, 250), "(?i)encoding=['""]windows-1251['""]") Then
-		$hFile = FileOpen($sFilePath, 0)
-		If $hFile <> -1 Then
-			$sText = FileRead($hFile)
-			FileClose($hFile)
-		EndIf
-	EndIf
-
-	Return $sText
-EndFunc
-
-Func _WriteUtf8NoBom($sFilePath, $sText)
-	Local $hFile = FileOpen($sFilePath, 2 + 256) ; перезапись, UTF-8 без BOM
-	If $hFile = -1 Then Return False
-	FileWrite($hFile, $sText)
-	FileClose($hFile)
-	Return True
-EndFunc
-
-Func _WriteUtf8Bom($sFilePath, $sText)
-	Local $hFile = FileOpen($sFilePath, 2 + 128) ; перезапись, UTF-8 с BOM (для Excel/CSV)
-	If $hFile = -1 Then Return False
-	FileWrite($hFile, $sText)
-	FileClose($hFile)
-	Return True
-EndFunc
-
-; Извлекает последние $iCount непустых строк (для КОНТЕКСТ ДО) или первые $iCount (для КОНТЕКСТ ПОСЛЕ)
-Func _GetEdgeLines($sText, $iCount, $bFromEnd = True)
-	Local $sNorm = StringReplace($sText, @CRLF, @LF)
-	$sNorm = StringReplace($sNorm, @CR, @LF)
-	Local $aRaw = StringSplit($sNorm, @LF, 2)
-	Local $aNonEmpty[0]
-	For $i = 0 To UBound($aRaw) - 1
-		Local $sL = StringStripWS($aRaw[$i], 3)
-		If $sL <> "" Then _ArrayAdd($aNonEmpty, $sL, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
-	Next
-	Local $iTotal = UBound($aNonEmpty)
-	If $iTotal = 0 Then Return ""
-
-	Local $iStart = 0
-	Local $iEnd = $iTotal - 1
-	If $bFromEnd Then
-		$iStart = ($iTotal > $iCount) ? ($iTotal - $iCount) : 0
-	Else
-		$iEnd = ($iTotal > $iCount) ? ($iCount - 1) : ($iTotal - 1)
-	EndIf
-
-	Local $sOut = ""
-	For $i = $iStart To $iEnd
-		If $sOut <> "" Then $sOut &= @CRLF
-		$sOut &= $aNonEmpty[$i]
-	Next
-	Return $sOut
-EndFunc
 
 ; =========================================================
 ; LLAMA.CPP: ЗАПУСК LLAMA-SERVER И ТЕГИРОВАНИЕ
@@ -2116,13 +1278,13 @@ Func _BuildCharMapWorkflow($sProjDir, $aChunks, $sModelPath, $bFromTagBtn = Fals
 	_LlamaStop()
 
 	If $sCharMap <> "" Then
-		_WriteUtf8NoBom($sCharMapFile, $sCharMap)
+		_WriteUtf8NoBom($sCharMapFile, _GetCharMapHeaderComment() & $sCharMap)
 		DirRemove($sTempMapDir, 1)
 		GUICtrlSetData($idProgress, 100)
 		If $bFromTagBtn Then
-			_FinishPipeline("Карта персонажей готова. Проверьте characters.txt и снова нажмите «ТЕГИРОВАТЬ».")
+			_FinishPipeline("Сырая карта characters.txt готова. Проверьте строку (я), сохраните файл и нажмите «Карта готова».")
 		Else
-			_FinishPipeline("Карта персонажей готова: " & $sCharMapFile)
+			_FinishPipeline("Сырая карта готова: " & $sCharMapFile & " (проверьте (я) и нажмите «Карта готова»).")
 		EndIf
 		ShellExecute($sCharMapFile)
 		Return True
@@ -2133,11 +1295,480 @@ Func _BuildCharMapWorkflow($sProjDir, $aChunks, $sModelPath, $bFromTagBtn = Fals
 	EndIf
 EndFunc
 
+Func _GetCharMapHeaderComment()
+	Return "# ПРОВЕРЬТЕ КАРТУ ПЕРЕД ЗАПУСКОМ ПРОХОДА 2 (строки с # игнорируются):" & @CRLF & _
+			"# 1. Слово (я) должно быть ТОЛЬКО в одной строке - у главного героя-рассказчика." & @CRLF & _
+			"# 2. В скобках у (я) оставьте все имена/прозвища героя и уберите чужих персонажей." & @CRLF & _
+			"# 3. В описании голоса у (я) НЕ должно быть слов male или female." & @CRLF & _
+			"# 4. Удалите явный мусор, если заметите, сохраните файл и нажмите «Карта готова»." & @CRLF & @CRLF
+EndFunc
+
+Func _StripNarratorGender($sVoiceTags, ByRef $bWasFixed)
+	Local $sOrig = $sVoiceTags
+	$sVoiceTags = StringRegExpReplace($sVoiceTags, "(?i)\b(?:fe)?male\s+voice\b", "voice")
+	$sVoiceTags = StringRegExpReplace($sVoiceTags, "(?i)\b(?:fe)?male\b,?\s*", "")
+	$sVoiceTags = StringRegExpReplace($sVoiceTags, ",\s*,", ",")
+	$sVoiceTags = StringRegExpReplace($sVoiceTags, "\s{2,}", " ")
+	$sVoiceTags = StringStripWS($sVoiceTags, 3)
+	If $sVoiceTags <> $sOrig Then $bWasFixed = True
+	Return $sVoiceTags
+EndFunc
+
+Func _StripCharMapCommentsAndValidate($sRawText, ByRef $iNarratorCnt, ByRef $bFixedMale)
+	$iNarratorCnt = 0
+	$bFixedMale = False
+	Local $sNorm = StringReplace($sRawText, @CRLF, @LF)
+	$sNorm = StringReplace($sNorm, @CR, @LF)
+	Local $aLines = StringSplit($sNorm, @LF, 2)
+	Local $sOut = ""
+
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Or StringLeft($sL, 1) = "#" Then ContinueLoop
+
+		Local $iBar = StringInStr($sL, "|")
+		If $iBar > 1 Then
+			Local $sLeft  = StringStripWS(StringLeft($sL, $iBar - 1), 3)
+			Local $sRight = StringStripWS(StringMid($sL, $iBar + 1), 3)
+			If _IsNarratorCharLeft($sLeft) Then
+				$iNarratorCnt += 1
+				$sRight = _StripNarratorGender($sRight, $bFixedMale)
+				$sL = $sLeft & " | " & $sRight
+			EndIf
+		EndIf
+
+		If $sOut <> "" Then $sOut &= @CRLF
+		$sOut &= $sL
+	Next
+	Return $sOut
+EndFunc
+
+Func _IsCharGarbageName($sCoreName)
+	Local $sLow = StringLower(StringStripWS($sCoreName, 3))
+	If $sLow = "" Then Return True
+	; Нарицательные роли, национальности, родство
+	If StringRegExp($sLow, "^(?:первый|второй|третий|главный|старый|молодой|незнакомый)?\s*(?:китаец|русский|японец|американец|индус|кореец|ветеран|дамочка|крупье|псих|телохранитель|охранник|охранница|девушка|парень|мужчина|женщина|старик|старуха|прохожий|официант|продавец|водитель|незнакомец|незнакомка|солдат|боец|полицейский|врач|доктор|бармен|хозяин|хозяйка|сосед|соседка|голос|толпа|уродец)$") Then
+		Return True
+	EndIf
+	If StringRegExp($sLow, "^(?:сестра|брат|отец|мать|жена|муж|сын|дочь|дед|бабка)\s+") Then
+		Return True
+	EndIf
+	Return False
+EndFunc
+
+Func _IsCharGarbageAlias($sAlias, $sMainName)
+	Local $sLow = StringLower(StringStripWS($sAlias, 3))
+	If $sLow = "" Then Return True
+	If $sLow = StringLower(StringStripWS($sMainName, 3)) Then Return True
+	If StringRegExp($sLow, "^(?:китаец|русский|японец|американец|индус|кореец|капитан|ветеран|дамочка|крупье|псих|уродец|буратино|джедай|довакин|старик|дед|парень|девушка|мужчина|женщина|учитель|глава\s+клана|телохранитель)$") Then
+		Return True
+	EndIf
+	If StringRegExp($sLow, "^(?:отец|мать|сестра|брат|жена|муж|сын|дочь)\s+") Then
+		Return True
+	EndIf
+	Return False
+EndFunc
+
+Func _StandardizeCharVoiceTag($sVoice, $bIsNarrator, ByRef $bFixedNarr)
+	$sVoice = StringStripWS($sVoice, 3)
+	If $bIsNarrator Then
+		Return _StripNarratorGender($sVoice, $bFixedNarr)
+	EndIf
+
+	Local $sLow = StringLower($sVoice)
+	; Особые нетипичные голоса оставляем как есть
+	If StringRegExp($sLow, "\b(robotic|monotonous|synthetic|mechanical|child|ethereal|echo|distorted)\b") Then
+		Return $sVoice
+	EndIf
+
+	Local $sGender = "male"
+	If StringRegExp($sLow, "\bfemale\b") Then
+		$sGender = "female"
+	ElseIf StringRegExp($sLow, "\bmale\b") Then
+		$sGender = "male"
+	EndIf
+
+	Local $sAge = "mature"
+	If StringRegExp($sLow, "\b(young|teen|youthful|boyish|girlish)\b") Then
+		$sAge = "young"
+	ElseIf StringRegExp($sLow, "\b(old|older|elderly|aged)\b") Then
+		$sAge = "old"
+	EndIf
+
+	Return $sAge & " " & $sGender & " voice"
+EndFunc
+
+Func _GetVoiceGenderKey($sVoiceTag)
+	Local $sLow = StringLower($sVoiceTag)
+	If StringRegExp($sLow, "\bfemale\b") Then Return "F"
+	If StringRegExp($sLow, "\bmale\b") Then Return "M"
+	Return "N"
+EndFunc
+
+Func _CleanCharAliases($sMainName, $sParensRaw, $bIsNarrator)
+	If $sParensRaw = "" Then Return ""
+	Local $aParts = StringSplit($sParensRaw, ",;/", 2)
+	Local $aKept[0]
+	If $bIsNarrator Then _ArrayAdd($aKept, "я")
+
+	For $i = 0 To UBound($aParts) - 1
+		Local $sA = StringStripWS($aParts[$i], 3)
+		If $sA = "" Then ContinueLoop
+		If StringLower($sA) = "я" Then ContinueLoop
+		If Not $bIsNarrator And _IsCharGarbageAlias($sA, $sMainName) Then ContinueLoop
+
+		Local $bDup = False
+		For $k = 0 To UBound($aKept) - 1
+			If StringLower($aKept[$k]) = StringLower($sA) Then
+				$bDup = True
+				ExitLoop
+			EndIf
+		Next
+		If Not $bDup Then _ArrayAdd($aKept, $sA)
+	Next
+
+	Local $sRes = ""
+	For $i = 0 To UBound($aKept) - 1
+		If $sRes <> "" Then $sRes &= ", "
+		$sRes &= $aKept[$i]
+	Next
+	Return $sRes
+EndFunc
+
+Func _MergeAliasesUnique($sMainTarget, $sTargetAliases, $sExtraName, $sExtraAliases)
+	Local $sCombined = $sTargetAliases
+	If $sExtraName <> "" Then
+		If $sCombined <> "" Then $sCombined &= ", "
+		$sCombined &= $sExtraName
+	EndIf
+	If $sExtraAliases <> "" Then
+		If $sCombined <> "" Then $sCombined &= ", "
+		$sCombined &= $sExtraAliases
+	EndIf
+	Return _CleanCharAliases($sMainTarget, $sCombined, False)
+EndFunc
+
+Func _DoesShortMatchFull($sShortCore, $sFullCore, $sFullAliases)
+	Local $sS = StringLower(StringStripWS($sShortCore, 3))
+	If StringLen($sS) < 2 Then Return False
+	Local $sF = StringLower(StringStripWS($sFullCore, 3))
+	If $sS = $sF Then Return True
+
+	; Проверяем совпадение целым словом в полном имени (например "Сэн" -> "Охаяси Сэн", "Маклауд" -> "Андрей Маклауд Вятов")
+	If StringRegExp($sF, "(?:^|[\s\-])" & "\Q" & $sS & "\E" & "(?:$|[\s\-])") Then Return True
+
+	; Проверяем совпадение в скобках полного персонажа
+	If $sFullAliases <> "" Then
+		Local $aAl = StringSplit($sFullAliases, ",;/", 2)
+		For $i = 0 To UBound($aAl) - 1
+			If StringLower(StringStripWS($aAl[$i], 3)) = $sS Then Return True
+		Next
+	EndIf
+	Return False
+EndFunc
+
+; Проход 2 (детерминированный парсер, без LLM): чистка мусора, удаление дублей (я), склейка дублей, стандартизация голосов
+Func _CleanCharMapParserCore($sProjDir, ByRef $iPackedCntOut)
+	Local $sRawMapFile   = $sProjDir & "\characters.txt"
+	Local $sFinalMapFile = $sProjDir & "\characters-final.txt"
+
+	If Not FileExists($sRawMapFile) Or FileGetSize($sRawMapFile) < 10 Then
+		_Log("ОШИБКА: не найден файл сырой карты " & $sRawMapFile)
+		MsgBox(48, "Очистка карты", "Файл characters.txt не найден в проекте." & @CRLF & "Сначала нажмите «Создать карту».", 0, $hGUI)
+		Return SetError(1, 0, "")
+	EndIf
+
+	Local $sRawText = _ReadTextAutoEncoding($sRawMapFile)
+	Local $iNarrCnt = 0, $bFixedIn = False
+	Local $sCleanInput = _StripCharMapCommentsAndValidate($sRawText, $iNarrCnt, $bFixedIn)
+	If $sCleanInput = "" Then
+		_Log("ОШИБКА: в characters.txt нет ни одной строки персонажей (кроме комментариев #).")
+		Return SetError(1, 0, "")
+	EndIf
+
+	If $bFixedIn Then
+		_Log("Автозащита (characters.txt): у строки рассказчика (я) автоматически удалено слово male/female.")
+	EndIf
+
+	If $iNarrCnt > 1 Then
+		_Log("ОШИБКА: в characters.txt пометка (я) встречается " & $iNarrCnt & " раз(а). Должна быть ровно одна строка.")
+		MsgBox(48, "Проверка карты", _
+				"В файле characters.txt пометка (я) встречается " & $iNarrCnt & " раз(а)." & @CRLF & @CRLF & _
+				"Оставьте (я) ТОЛЬКО в одной строке (у главного героя-рассказчика), сохраните файл и снова нажмите «Карта готова».", 0, $hGUI)
+		ShellExecute($sRawMapFile)
+		Return SetError(3, 0, "")
+	ElseIf $iNarrCnt = 0 Then
+		Local $iAsk0 = MsgBox(36, "Проверка карты", _
+				"В файле characters.txt не найдена строка с пометкой (я)." & @CRLF & @CRLF & _
+				"Если книга от 3-го лица - нажмите «Да» для продолжения." & @CRLF & _
+				"Если от 1-го лица - нажмите «Нет», добавьте (я) главному герою и сохраните файл.", 0, $hGUI)
+		If $iAsk0 <> 6 Then
+			ShellExecute($sRawMapFile)
+			Return SetError(3, 0, "")
+		EndIf
+	EndIf
+
+	; Разбираем строки в таблицу: [i][0]=MainName, [i][1]=Aliases, [i][2]=VoiceTag, [i][3]=IsNarrator(0/1), [i][4]=Deleted(0/1)
+	Local $aLines = StringSplit(StringReplace($sCleanInput, @CRLF, @LF), @LF, 2)
+	Local $aChars[0][5]
+	Local $iNarrIdx = -1
+	Local $iRemovedGarbage = 0
+
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Then ContinueLoop
+		Local $iBar = StringInStr($sL, "|")
+		If $iBar < 2 Then ContinueLoop
+
+		Local $sLeft  = StringStripWS(StringLeft($sL, $iBar - 1), 3)
+		Local $sRight = StringStripWS(StringMid($sL, $iBar + 1), 3)
+		If $sLeft = "" Or $sRight = "" Then ContinueLoop
+
+		Local $bIsNarr = _IsNarratorCharLeft($sLeft)
+		Local $sMain = StringStripWS(StringRegExpReplace($sLeft, "\([^\)]*\)", ""), 3)
+		Local $sParens = ""
+		Local $aP = StringRegExp($sLeft, "\(([^\)]+)\)", 1)
+		If IsArray($aP) Then $sParens = StringStripWS($aP[0], 3)
+
+		If Not $bIsNarr And _IsCharGarbageName($sMain) Then
+			$iRemovedGarbage += 1
+			ContinueLoop
+		EndIf
+
+		Local $sCleanAliases = _CleanCharAliases($sMain, $sParens, $bIsNarr)
+		Local $bFixN = False
+		Local $sStdVoice = _StandardizeCharVoiceTag($sRight, $bIsNarr, $bFixN)
+
+		Local $iIdx = UBound($aChars)
+		ReDim $aChars[$iIdx + 1][5]
+		$aChars[$iIdx][0] = $sMain
+		$aChars[$iIdx][1] = $sCleanAliases
+		$aChars[$iIdx][2] = $sStdVoice
+		$aChars[$iIdx][3] = $bIsNarr ? 1 : 0
+		$aChars[$iIdx][4] = 0
+		If $bIsNarr Then $iNarrIdx = $iIdx
+	Next
+
+	; Шаг 1: Удаляем отдельные строки, чьи имена/прозвища уже есть в эталонной строке рассказчика (я)
+	Local $iRemovedNarrDups = 0
+	If $iNarrIdx >= 0 Then
+		Local $sNarrMain = $aChars[$iNarrIdx][0]
+		Local $sNarrAl   = $aChars[$iNarrIdx][1]
+		For $i = 0 To UBound($aChars) - 1
+			If $i = $iNarrIdx Or $aChars[$i][4] = 1 Then ContinueLoop
+			Local $bMatch = _DoesShortMatchFull($aChars[$i][0], $sNarrMain, $sNarrAl)
+			If Not $bMatch And $aChars[$i][1] <> "" Then
+				Local $aSub = StringSplit($aChars[$i][1], ",;/", 2)
+				For $s = 0 To UBound($aSub) - 1
+					Local $sToken = StringStripWS($aSub[$s], 3)
+					If StringLen($sToken) >= 3 And _DoesShortMatchFull($sToken, $sNarrMain, $sNarrAl) Then
+						$bMatch = True
+						ExitLoop
+					EndIf
+				Next
+			EndIf
+			If $bMatch Then
+				$aChars[$i][4] = 1
+				$iRemovedNarrDups += 1
+			EndIf
+		Next
+	EndIf
+
+	; Шаг 2: Склеиваем очевидные дубли одного пола (короткое имя входит в полное имя или скобки другого персонажа)
+	Local $iMergedDups = 0
+	For $i = 0 To UBound($aChars) - 1
+		If $aChars[$i][4] = 1 Or $aChars[$i][3] = 1 Then ContinueLoop
+		Local $sGenI = _GetVoiceGenderKey($aChars[$i][2])
+		Local $iLenI = StringLen($aChars[$i][0])
+
+		For $j = 0 To UBound($aChars) - 1
+			If $j = $i Or $aChars[$j][4] = 1 Or $aChars[$j][3] = 1 Then ContinueLoop
+			If _GetVoiceGenderKey($aChars[$j][2]) <> $sGenI Then ContinueLoop
+			If StringLen($aChars[$j][0]) <= $iLenI Then ContinueLoop
+
+			If _DoesShortMatchFull($aChars[$i][0], $aChars[$j][0], $aChars[$j][1]) Then
+				$aChars[$j][1] = _MergeAliasesUnique($aChars[$j][0], $aChars[$j][1], $aChars[$i][0], $aChars[$i][1])
+				$aChars[$i][4] = 1
+				$iMergedDups += 1
+				ExitLoop
+			EndIf
+		Next
+	Next
+
+	; Собираем итоговый список
+	Local $aFinalLines[0]
+	For $i = 0 To UBound($aChars) - 1
+		If $aChars[$i][4] = 1 Then ContinueLoop
+		Local $sEntry = $aChars[$i][0]
+		If $aChars[$i][1] <> "" Then $sEntry &= " (" & $aChars[$i][1] & ")"
+		$sEntry &= " | " & $aChars[$i][2]
+		_ArrayAdd($aFinalLines, $sEntry, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+	Next
+
+	If UBound($aFinalLines) = 0 Then
+		_Log("ОШИБКА: после очистки парсером получилась пустая карта.")
+		Return SetError(2, 0, "")
+	EndIf
+
+	If UBound($aFinalLines) > 1 Then _ArraySort($aFinalLines)
+
+	Local $sFlatMap = ""
+	For $i = 0 To UBound($aFinalLines) - 1
+		If $sFlatMap <> "" Then $sFlatMap &= @CRLF
+		$sFlatMap &= $aFinalLines[$i]
+	Next
+
+	$iPackedCntOut = 0
+	Local $sPackedMap = _PackCharMapForTagging($sFlatMap, 7, $iPackedCntOut)
+	If $sPackedMap = "" Then
+		_Log("ОШИБКА: после упаковки парсером получилась пустая карта.")
+		Return SetError(2, 0, "")
+	EndIf
+
+	_WriteUtf8NoBom($sFinalMapFile, $sPackedMap)
+	_Log("Проход 2 (парсер): готово за 0 сек. Персонажей: " & UBound($aFinalLines) & " -> строк/пачек: " & $iPackedCntOut & " | мусора: " & $iRemovedGarbage & " | дублей (я): " & $iRemovedNarrDups & " | склеено: " & $iMergedDups)
+	_Log("Итоговая карта сохранена (упакована пачками по 7): " & $sFinalMapFile)
+	Return $sPackedMap
+EndFunc
+
+Func _PackCharMapForTagging($sFinalMap, $iBatchSize, ByRef $iPackedLinesOut)
+	$iPackedLinesOut = 0
+	If $iBatchSize < 2 Then $iBatchSize = 7
+
+	Local $aLabels[6] = ["Молодые парни", "Девушки", "Взрослые мужчины", "Взрослые женщины", "Пожилые мужчины", "Пожилые женщины"]
+	Local $aStdTags[6] = ["young male voice", "young female voice", "mature male voice", "mature female voice", "old male voice", "old female voice"]
+
+	Local $aNarrator[0]
+	Local $aSpecial[0]
+	Local $aB0[0], $aB1[0], $aB2[0], $aB3[0], $aB4[0], $aB5[0]
+
+	Local $sNorm = StringReplace($sFinalMap, @CRLF, @LF)
+	$sNorm = StringReplace($sNorm, @CR, @LF)
+	Local $aLines = StringSplit($sNorm, @LF, 2)
+
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Or StringLeft($sL, 1) = "#" Then ContinueLoop
+		Local $iBar = StringInStr($sL, "|")
+		If $iBar < 2 Then ContinueLoop
+
+		Local $sLeft  = StringStripWS(StringLeft($sL, $iBar - 1), 3)
+		Local $sRight = StringStripWS(StringMid($sL, $iBar + 1), 3)
+		If $sLeft = "" Or $sRight = "" Then ContinueLoop
+
+		If _IsNarratorCharLeft($sLeft) Then
+			Local $bFix = False
+			$sRight = _StripNarratorGender($sRight, $bFix)
+			_ArrayAdd($aNarrator, $sLeft & " | " & $sRight, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			ContinueLoop
+		EndIf
+
+		Local $sLowR = StringLower(StringRegExpReplace($sRight, "\s+", " "))
+		If $sLowR = "male voice" Then $sLowR = "mature male voice"
+		If $sLowR = "female voice" Then $sLowR = "mature female voice"
+
+		Switch $sLowR
+			Case $aStdTags[0]
+				_ArrayAdd($aB0, $sLeft, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			Case $aStdTags[1]
+				_ArrayAdd($aB1, $sLeft, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			Case $aStdTags[2]
+				_ArrayAdd($aB2, $sLeft, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			Case $aStdTags[3]
+				_ArrayAdd($aB3, $sLeft, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			Case $aStdTags[4]
+				_ArrayAdd($aB4, $sLeft, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			Case $aStdTags[5]
+				_ArrayAdd($aB5, $sLeft, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+			Case Else
+				_ArrayAdd($aSpecial, $sLeft & " | " & $sRight, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
+		EndSwitch
+	Next
+
+	Local $sOut = ""
+	For $i = 0 To UBound($aNarrator) - 1
+		If $sOut <> "" Then $sOut &= @CRLF
+		$sOut &= $aNarrator[$i]
+		$iPackedLinesOut += 1
+	Next
+	For $i = 0 To UBound($aSpecial) - 1
+		If $sOut <> "" Then $sOut &= @CRLF
+		$sOut &= $aSpecial[$i]
+		$iPackedLinesOut += 1
+	Next
+
+	_AppendPackedBucket($sOut, $aB0, $aLabels[0], $aStdTags[0], $iBatchSize, $iPackedLinesOut)
+	_AppendPackedBucket($sOut, $aB1, $aLabels[1], $aStdTags[1], $iBatchSize, $iPackedLinesOut)
+	_AppendPackedBucket($sOut, $aB2, $aLabels[2], $aStdTags[2], $iBatchSize, $iPackedLinesOut)
+	_AppendPackedBucket($sOut, $aB3, $aLabels[3], $aStdTags[3], $iBatchSize, $iPackedLinesOut)
+	_AppendPackedBucket($sOut, $aB4, $aLabels[4], $aStdTags[4], $iBatchSize, $iPackedLinesOut)
+	_AppendPackedBucket($sOut, $aB5, $aLabels[5], $aStdTags[5], $iBatchSize, $iPackedLinesOut)
+
+	Return $sOut
+EndFunc
+
+Func _AppendPackedBucket(ByRef $sOut, ByRef $aItems, $sLabel, $sVoiceTag, $iBatchSize, ByRef $iLineCnt)
+	Local $iN = UBound($aItems)
+	If $iN = 0 Then Return
+
+	Local $iBatches = Ceiling($iN / $iBatchSize)
+	For $b = 0 To $iBatches - 1
+		Local $iStart = $b * $iBatchSize
+		Local $iEnd = $iStart + $iBatchSize - 1
+		If $iEnd >= $iN Then $iEnd = $iN - 1
+
+		Local $sJoined = ""
+		For $k = $iStart To $iEnd
+			If $sJoined <> "" Then $sJoined &= "; "
+			$sJoined &= $aItems[$k]
+		Next
+
+		Local $sGrpName = ($iBatches > 1) ? ($sLabel & " " & ($b + 1)) : $sLabel
+		If $sOut <> "" Then $sOut &= @CRLF
+		$sOut &= $sGrpName & " (" & $sJoined & ") | " & $sVoiceTag
+		$iLineCnt += 1
+	Next
+EndFunc
+
+Func _RunCharMapCleanPipeline()
+	$g_bStopRequested = False
+	_SetActionButtonsState(True)
+	GUICtrlSetData($idProgress, 0)
+	GUICtrlSetData($idLblStatus, "Проход 2 карты персонажей (парсер, без LLM)...")
+
+	Local $sProjDir = _ResolveCurrentProjectDir()
+	If $sProjDir = "" Then
+		$sProjDir = _PrepareAndSplitBook()
+		If @error = 2 Then
+			_FinishPipeline("Операция отменена.")
+			Return
+		ElseIf $sProjDir = "" Then
+			_FinishPipeline("Ошибка подготовки проекта.")
+			Return
+		EndIf
+	EndIf
+
+	Local $iPackedCnt = 0
+	Local $sFinalMap = _CleanCharMapParserCore($sProjDir, $iPackedCnt)
+	Local $iErr = @error
+	If $iErr = 3 Then
+		_FinishPipeline("Проверьте строку (я) в characters.txt, сохраните файл и снова нажмите «Карта готова».")
+		Return
+	ElseIf $sFinalMap = "" Then
+		_FinishPipeline("Ошибка Прохода 2 очистки карты.")
+		Return
+	EndIf
+
+	GUICtrlSetData($idProgress, 100)
+	_FinishPipeline("Итоговая карта characters-final.txt готова (строк: " & $iPackedCnt & "). Можно нажимать «ТЕГИРОВАТЬ».")
+	ShellExecute($sProjDir & "\characters-final.txt")
+EndFunc
+
 Func _RunTaggingPipeline()
 	$g_bStopRequested = False
 	_SetActionButtonsState(True)
 	GUICtrlSetData($idProgress, 0)
-	GUICtrlSetData($idLblStatus, "Подготовка текста к тегированию...")
+	GUICtrlSetData($idLblStatus, "Подготовка текста к 3-проходному тегированию...")
 
 	If Not FileExists($g_sLlamaExe) Then
 		_FinishPipeline("ОШИБКА: не найден " & $g_sLlamaExe)
@@ -2160,7 +1791,12 @@ Func _RunTaggingPipeline()
 	EndIf
 
 	Local $sChunksDir = $sProjDir & "\chunks"
+	Local $sNormDir   = $sProjDir & "\pass1_norm"
+	Local $sRolesDir  = $sProjDir & "\pass2_roles"
 	Local $sTaggedDir = $sProjDir & "\tagged"
+	If Not FileExists($sNormDir)  Then DirCreate($sNormDir)
+	If Not FileExists($sRolesDir) Then DirCreate($sRolesDir)
+
 	Local $aChunks = _FileListToArray($sChunksDir, "*.txt", $FLTA_FILES)
 	If @error Or $aChunks[0] = 0 Then
 		_FinishPipeline("ОШИБКА: нет кусков в " & $sChunksDir)
@@ -2169,13 +1805,60 @@ Func _RunTaggingPipeline()
 	_ArraySort($aChunks, 0, 1)
 
 	; === Проверка карты персонажей ДО запуска llama-server ===
-	Local $sCharMapFile = $sProjDir & "\characters.txt"
-	Local $sTempMapDir  = $sProjDir & "\temp_charmap"
-	Local $sCharMap     = ""
+	Local $sCharMapFile      = $sProjDir & "\characters.txt"
+	Local $sCharMapFinalFile = $sProjDir & "\characters-final.txt"
+	Local $sTempMapDir       = $sProjDir & "\temp_charmap"
+	Local $sCharMap          = ""
 
-	If FileExists($sCharMapFile) And FileGetSize($sCharMapFile) > 20 Then
-		$sCharMap = StringStripWS(_ReadTextAutoEncoding($sCharMapFile), 3)
-		_Log("Используется готовая карта персонажей: " & $sCharMapFile)
+	If FileExists($sCharMapFinalFile) And FileGetSize($sCharMapFinalFile) > 20 Then
+		Local $sRawFinal = _ReadTextAutoEncoding($sCharMapFinalFile)
+		Local $iFinalNarr = 0, $bFinalFix = False
+		$sCharMap = _StripCharMapCommentsAndValidate($sRawFinal, $iFinalNarr, $bFinalFix)
+		If $iFinalNarr > 1 Then
+			_FinishPipeline("ОШИБКА: в characters-final.txt пометка (я) встречается " & $iFinalNarr & " раз(а). Исправьте файл.")
+			ShellExecute($sCharMapFinalFile)
+			Return
+		EndIf
+		If $bFinalFix Then
+			_Log("Автозащита (characters-final.txt): у строки рассказчика (я) удалено слово male/female.")
+		EndIf
+		_Log("Используется итоговая карта characters-final.txt (как есть, без пересборки).")
+	ElseIf FileExists($sCharMapFile) And FileGetSize($sCharMapFile) > 20 Then
+		Local $iAnsClean = MsgBox(35, "Карта персонажей", _
+				"Найдена сырая карта characters.txt, но итоговая characters-final.txt еще не создана." & @CRLF & @CRLF & _
+				"Да - мгновенно очистить парсером (-> characters-final.txt) и сразу запустить тегирование" & @CRLF & _
+				"Нет - запустить тегирование напрямую с сырой characters.txt" & @CRLF & _
+				"Отмена - прервать", 0, $hGUI)
+		If $iAnsClean = 2 Then
+			_FinishPipeline("Тегирование отменено.")
+			Return
+		ElseIf $iAnsClean = 6 Then
+			Local $iPackedLines2 = 0
+			Local $sCleaned = _CleanCharMapParserCore($sProjDir, $iPackedLines2)
+			Local $iCErr = @error
+			If $iCErr = 3 Then
+				_FinishPipeline("Проверьте строку (я) в characters.txt, сохраните и повторите.")
+				Return
+			ElseIf $sCleaned = "" Then
+				_FinishPipeline("Ошибка Прохода 2 очистки карты.")
+				Return
+			EndIf
+			$sCharMap = $sCleaned
+			_Log("Парсер очистил и упаковал карту в " & $iPackedLines2 & " строк (characters-final.txt).")
+		Else
+			Local $sRawOnly = _ReadTextAutoEncoding($sCharMapFile)
+			Local $iRawNarr = 0, $bRawFix = False
+			$sCharMap = _StripCharMapCommentsAndValidate($sRawOnly, $iRawNarr, $bRawFix)
+			If $iRawNarr > 1 Then
+				_FinishPipeline("ОШИБКА: в characters.txt пометка (я) встречается " & $iRawNarr & " раз(а). Исправьте файл.")
+				ShellExecute($sCharMapFile)
+				Return
+			EndIf
+			If $bRawFix Then
+				_Log("Автозащита (characters.txt): у строки рассказчика (я) удалено слово male/female.")
+			EndIf
+			_Log("Используется сырая карта characters.txt (без комментариев #).")
+		EndIf
 	Else
 		Local $sDraftState = $sTempMapDir & "\state.txt"
 		Local $iDraftBatch = 0
@@ -2200,10 +1883,10 @@ Func _RunTaggingPipeline()
 					"Отмена - ничего не запускать", 0, $hGUI)
 		EndIf
 
-		If $iAns = 2 Then ; Cancel
+		If $iAns = 2 Then
 			_FinishPipeline("Тегирование отменено.")
 			Return
-		ElseIf $iAns = 6 Then ; Yes -> create map, stop, free VRAM, open characters.txt
+		ElseIf $iAns = 6 Then
 			_BuildCharMapWorkflow($sProjDir, $aChunks, $sModelPath, True)
 			Return
 		Else
@@ -2211,16 +1894,27 @@ Func _RunTaggingPipeline()
 		EndIf
 	EndIf
 
-	Local $sSysPrompt = "Ты редактор текста для аудиокниги. Расставь необходимые теги эмоций и пауз, не меняя смысл и не удаляя слова. Верни только готовый текст."
-	Local $sPromptFile = $g_sPromptsDir & "\" & GUICtrlRead($idCmbPrompt)
-	If FileExists($sPromptFile) Then
-		Local $sP = StringStripWS(_ReadTextAutoEncoding($sPromptFile), 3)
-		If $sP <> "" Then $sSysPrompt = $sP
+	; === Загрузка промптов v13 и словаря эмоций ===
+	Local $sP1Sys = FileExists($g_sPass1PromptFile) ? StringStripWS(_ReadTextAutoEncoding($g_sPass1PromptFile), 3) : ""
+	Local $sP2Sys = FileExists($g_sPass2PromptFile) ? StringStripWS(_ReadTextAutoEncoding($g_sPass2PromptFile), 3) : ""
+	Local $sP3Sys = FileExists($g_sPass3PromptFile) ? StringStripWS(_ReadTextAutoEncoding($g_sPass3PromptFile), 3) : ""
+
+	If $sP1Sys = "" Or $sP2Sys = "" Or $sP3Sys = "" Or Not FileExists($g_sEmotionsFile) Then
+		_FinishPipeline("ОШИБКА: не найдены файлы промптов v13 в prompts\ (pass1_normalize.txt, pass2_roles.txt, pass3_emotions.txt, emotions.txt).")
+		Return
+	EndIf
+
+	Local $aEmoKeys[0], $aEmoVals[0], $aEmoTypes[0]
+	Local $sEmoKeyList = ""
+	If Not _LoadEmotionsDict($aEmoKeys, $aEmoVals, $aEmoTypes, $sEmoKeyList) Then
+		_FinishPipeline("ОШИБКА: пустой или некорректный словарь эмоций " & $g_sEmotionsFile)
+		Return
 	EndIf
 
 	If $sCharMap <> "" Then
-		$sSysPrompt &= @CRLF & @CRLF & "КАРТА ПЕРСОНАЖЕЙ КНИГИ (используй эти базовые голоса для реплик соответствующих героев):" & @CRLF & $sCharMap
+		$sP2Sys &= @CRLF & @CRLF & "КАРТА ПЕРСОНАЖЕЙ КНИГИ:" & @CRLF & $sCharMap
 	EndIf
+	$sP3Sys &= @CRLF & @CRLF & "РАЗРЕШЕННЫЕ КЛЮЧИ ЭМОЦИЙ:" & @CRLF & $sEmoKeyList
 
 	If Not _LlamaStart($sModelPath) Then
 		_FinishPipeline("Ошибка запуска llama-server.")
@@ -2228,146 +1922,491 @@ Func _RunTaggingPipeline()
 	EndIf
 
 	_PreventSleep(True)
-	_Log("Запрет сна системы включен (экран может гаснуть).")
+	_Log("Запрет сна системы включен. Запуск 3-проходного тегирования (v14).")
 
-	; === Тегирование кусков со скользящим контекстом (3 строки ДО / ТЕКУЩИЙ / 3 строки ПОСЛЕ) ===
 	Local $iTotal = $aChunks[0]
-	GUICtrlSetData($idProgress, 0)
-	Local $bSkipDone = (BitAND(GUICtrlRead($idChkSkip), $GUI_CHECKED) = $GUI_CHECKED)
-	Local $iDone = 0
+	Local $bSkipDone = $g_bSkipDone
 
-	; Подсчет оставшихся кусков для корректного ETA
-	Local $iToTagRun = 0
+	; =========================================================
+	; ПРОХОД 1: Нормализация текста (е -> ё, цифры, сокращения)
+	; =========================================================
+	Local $iP1ToRun = 0
 	For $c = 1 To $iTotal
-		Local $sChkOut = $sTaggedDir & "\" & $aChunks[$c]
-		If Not ($bSkipDone And FileExists($sChkOut) And FileGetSize($sChkOut) > 50) Then $iToTagRun += 1
+		Local $sChkN = $sNormDir & "\" & $aChunks[$c]
+		If Not ($bSkipDone And FileExists($sChkN) And FileGetSize($sChkN) > 20) Then $iP1ToRun += 1
 	Next
-	Local $hTagTimer = TimerInit()
-	Local $iTaggedRun = 0
-	_UpdateProgressTimer($hTagTimer, 0, $iToTagRun)
+	Local $hTimer = TimerInit()
+	Local $iP1Run = 0
+	_UpdateProgressTimer($hTimer, 0, $iP1ToRun)
 
 	For $i = 1 To $iTotal
 		If $g_bStopRequested Then ExitLoop
-
-		Local $sOutFile = $sTaggedDir & "\" & $aChunks[$i]
-		If $bSkipDone And FileExists($sOutFile) And FileGetSize($sOutFile) > 50 Then
-			$iDone += 1
-			GUICtrlSetData($idProgress, Round(($i / $iTotal) * 100))
+		Local $sNormFile = $sNormDir & "\" & $aChunks[$i]
+		If $bSkipDone And FileExists($sNormFile) And FileGetSize($sNormFile) > 20 Then
+			GUICtrlSetData($idProgress, Round(($i / $iTotal) * 33))
 			ContinueLoop
 		EndIf
 
-		Local $sChunkText = StringStripWS(_ReadTextAutoEncoding($sChunksDir & "\" & $aChunks[$i]), 3)
-		Local $sPrevCtx = ""
-		Local $sNextCtx = ""
-		If $i > 1 Then
-			$sPrevCtx = _GetEdgeLines(_ReadTextAutoEncoding($sChunksDir & "\" & $aChunks[$i - 1]), 3, True)
-		EndIf
-		If $i < $iTotal Then
-			$sNextCtx = _GetEdgeLines(_ReadTextAutoEncoding($sChunksDir & "\" & $aChunks[$i + 1]), 3, False)
-		EndIf
+		Local $sOrig = StringStripWS(_ReadTextAutoEncoding($sChunksDir & "\" & $aChunks[$i]), 3)
+		GUICtrlSetData($idLblStatus, "Проход 1/3 (нормализация) " & $i & " / " & $iTotal & ": " & $aChunks[$i])
+		_UpdateProgressTimer($hTimer, $iP1Run, $iP1ToRun)
+		_Log("Проход 1/3 (текст): " & $aChunks[$i] & " (" & StringLen($sOrig) & " симв.)...")
 
-		Local $sUserPayload = ""
-		If $sPrevCtx <> "" Then
-			$sUserPayload &= "КОНТЕКСТ ДО (только для понимания сцены, НЕ включай в ответ):" & @CRLF & $sPrevCtx & @CRLF & @CRLF
-		EndIf
-		$sUserPayload &= "ТЕКУЩИЙ ТЕКСТ (разметь и верни ТОЛЬКО его):" & @CRLF & $sChunkText
-		If $sNextCtx <> "" Then
-			$sUserPayload &= @CRLF & @CRLF & "КОНТЕКСТ ПОСЛЕ (только для понимания сцены, НЕ включай в ответ):" & @CRLF & $sNextCtx
-		EndIf
-
-		GUICtrlSetData($idLblStatus, "Тегирование " & $i & " / " & $iTotal & ": " & $aChunks[$i])
-		_UpdateProgressTimer($hTagTimer, $iTaggedRun, $iToTagRun)
-		_Log("Тегирование: " & $aChunks[$i] & " (" & StringLen($sChunkText) & " симв.)...")
-
-		Local $sTagged = _LlamaChatRequest($sSysPrompt, $sUserPayload)
+		Local $sNorm = _LlamaChatRequest($sP1Sys, $sOrig, 0.2, 1600)
 		If $g_bStopRequested Then ExitLoop
 
-		; Страховка от захвата соседних блоков: если ответ слишком длинный, переспрашиваем без контекста
-		If $sTagged <> "" Then
-			Local $sTaggedNoTags = StringRegExpReplace($sTagged, "~?\[[^\]]*\]|<[^>]*>", "")
-			If StringLen($sTaggedNoTags) > (StringLen($sChunkText) * 1.55 + 180) Then
-				_Log("ВНИМАНИЕ: ответ на " & $aChunks[$i] & " слишком длинный (возможно, захвачен соседний контекст) - повтор без соседей...")
-				$sTagged = _LlamaChatRequest($sSysPrompt, $sChunkText)
-				If $g_bStopRequested Then ExitLoop
-			EndIf
-		EndIf
+		If $sNorm <> "" Then
+			$sNorm = StringRegExpReplace($sNorm, "(?m)^```[^\r\n]*\r?\n?", "")
+			$sNorm = StringRegExpReplace($sNorm, "\[(?!\[SEC_TITLE\])[^\]]*\]|<[^>]*>", "")
+			$sNorm = StringStripWS($sNorm, 3)
 
-		If $sTagged <> "" Then
-			; Убираем возможные случайные заголовки блоков из ответа
-			$sTagged = StringRegExpReplace($sTagged, "(?im)^\s*(КОНТЕКСТ ДО|ТЕКУЩИЙ ТЕКСТ|КОНТЕКСТ ПОСЛЕ)[^\r\n]*\r?\n?", "")
-
-			; Автопочинка и строгая валидация тегов (баланс скобок, отсутствие кириллицы внутри [...])
-			Local $iFixedBrackets = 0
-			$sTagged = _RepairLlmTags($sTagged, $iFixedBrackets)
-			If $iFixedBrackets > 0 Then
-				_Log("АВТОПОЧИНКА (теги) " & $aChunks[$i] & ": закрыта пропущенная скобка ] перед текстом (исправлено: " & $iFixedBrackets & ").")
-			EndIf
-
-			Local $sTagErr = ""
-			Local $bTagsOk = _ValidateLlmTags($sTagged, $sTagErr)
-
-			; Сверка слов с оригиналом (отлов мутаций вроде «Некоятое»)
-			Local $sMissingWords = ""
-			Local $iMissingCnt = _CheckLlmWordFidelity($sChunkText, $sTagged, $sMissingWords)
-
-			; Если битые теги или искажены слова - делаем 1 повторный запрос и выбираем лучший вариант
-			If Not $bTagsOk Or $iMissingCnt > 0 Then
-				Local $sRetryReason = (Not $bTagsOk) ? ("битые теги: " & $sTagErr) : ("искажены/пропущены слова (" & $iMissingCnt & "): " & $sMissingWords)
-				_Log("ВНИМАНИЕ (" & $aChunks[$i] & "): " & $sRetryReason & " - повторный запрос к LLM...")
-				Local $sRetry = _LlamaChatRequest($sSysPrompt, $sUserPayload)
+			Local $sMiss = ""
+			Local $iMiss = _CheckLlmWordFidelity($sOrig, $sNorm, $sMiss)
+			If $iMiss > 0 Then
+				_Log("ВНИМАНИЕ (Проход 1, " & $aChunks[$i] & "): расхождений слов (" & $iMiss & "): " & $sMiss & " - повтор...")
+				Local $sRetry = _LlamaChatRequest($sP1Sys, $sOrig, 0.15, 1600)
 				If $g_bStopRequested Then ExitLoop
 				If $sRetry <> "" Then
-					$sRetry = StringRegExpReplace($sRetry, "(?im)^\s*(КОНТЕКСТ ДО|ТЕКУЩИЙ ТЕКСТ|КОНТЕКСТ ПОСЛЕ)[^\r\n]*\r?\n?", "")
-					Local $iFixedR = 0
-					$sRetry = _RepairLlmTags($sRetry, $iFixedR)
-					Local $sTagErrR = ""
-					Local $bTagsOkR = _ValidateLlmTags($sRetry, $sTagErrR)
-					Local $sMissingR = ""
-					Local $iMissingR = _CheckLlmWordFidelity($sChunkText, $sRetry, $sMissingR)
-
-					; Берем повтор, если он валиднее по тегам или имеет меньше искаженных слов
-					If ($bTagsOkR And Not $bTagsOk) Or ($bTagsOkR = $bTagsOk And $iMissingR < $iMissingCnt) Then
-						$sTagged = $sRetry
-						$bTagsOk = $bTagsOkR
-						$sTagErr = $sTagErrR
-						$iMissingCnt = $iMissingR
-						$sMissingWords = $sMissingR
-						_Log("ПОВТОР УСПЕШЕН (" & $aChunks[$i] & "): теги " & ($bTagsOk ? "OK" : $sTagErr) & ", расхождений слов: " & $iMissingCnt)
+					$sRetry = StringRegExpReplace($sRetry, "(?m)^```[^\r\n]*\r?\n?", "")
+					$sRetry = StringRegExpReplace($sRetry, "\[(?!\[SEC_TITLE\])[^\]]*\]|<[^>]*>", "")
+					$sRetry = StringStripWS($sRetry, 3)
+					Local $sMissR = ""
+					Local $iMissR = _CheckLlmWordFidelity($sOrig, $sRetry, $sMissR)
+					If $iMissR < $iMiss Then
+						$sNorm = $sRetry
+						$iMiss = $iMissR
+						$sMiss = $sMissR
 					EndIf
 				EndIf
+				If $iMiss > 0 Then
+					_Log("ПРЕДУПРЕЖДЕНИЕ (Проход 1, " & $aChunks[$i] & "): остались расхождения (" & $iMiss & "): " & $sMiss)
+				EndIf
 			EndIf
-
-			; Если даже после повтора остались битые скобки - срезаем аварийные незакрытые хвосты, чтобы Drama 3 не читала тег вслух
-			If Not $bTagsOk Then
-				_Log("ПРЕДУПРЕЖДЕНИЕ (теги) " & $aChunks[$i] & ": после повтора осталась ошибка (" & $sTagErr & ") - аварийная чистка битых скобок.")
-				$sTagged = _StripBrokenTagsFallback($sTagged)
-			EndIf
-			If $iMissingCnt > 0 Then
-				_Log("ПРЕДУПРЕЖДЕНИЕ (сверка слов) " & $aChunks[$i] & ": изменены/пропущены слова (" & $iMissingCnt & "): " & $sMissingWords)
-			EndIf
-
-			; Защита от случайного перескока голоса внутри одной реплики (на упоминании чужого имени)
-			$sTagged = _SanitizeVoiceSwitchesInLine($sTagged)
-			$sTagged = StringStripWS($sTagged, 3)
-			_WriteUtf8NoBom($sOutFile, $sTagged)
-			$iDone += 1
+			_WriteUtf8NoBom($sNormFile, $sNorm)
 		Else
-			_Log("ОШИБКА: пустой ответ llama-server на куске " & $aChunks[$i])
+			_Log("ОШИБКА (Проход 1): пустой ответ на " & $aChunks[$i] & " - использован оригинал.")
+			_WriteUtf8NoBom($sNormFile, $sOrig)
 		EndIf
 
-		$iTaggedRun += 1
-		GUICtrlSetData($idProgress, Round(($i / $iTotal) * 100))
-		_UpdateProgressTimer($hTagTimer, $iTaggedRun, $iToTagRun)
+		$iP1Run += 1
+		GUICtrlSetData($idProgress, Round(($i / $iTotal) * 33))
+		_UpdateProgressTimer($hTimer, $iP1Run, $iP1ToRun)
 	Next
+
+	; =========================================================
+	; ПРОХОД 2: Разметка ролей [А], [М], [Ж] без переписывания текста
+	; =========================================================
+	If Not $g_bStopRequested Then
+		Local $iP2ToRun = 0
+		For $c = 1 To $iTotal
+			Local $sChkR = $sRolesDir & "\" & $aChunks[$c]
+			If Not ($bSkipDone And FileExists($sChkR) And FileGetSize($sChkR) > 10) Then $iP2ToRun += 1
+		Next
+		$hTimer = TimerInit()
+		Local $iP2Run = 0
+		_UpdateProgressTimer($hTimer, 0, $iP2ToRun)
+
+		For $i = 1 To $iTotal
+			If $g_bStopRequested Then ExitLoop
+			Local $sRoleFile = $sRolesDir & "\" & $aChunks[$i]
+			If $bSkipDone And FileExists($sRoleFile) And FileGetSize($sRoleFile) > 10 Then
+				GUICtrlSetData($idProgress, 33 + Round(($i / $iTotal) * 33))
+				ContinueLoop
+			EndIf
+
+			Local $sNormText = StringStripWS(_ReadTextAutoEncoding($sNormDir & "\" & $aChunks[$i]), 3)
+			Local $aSegs = _SplitTextToSegments($sNormText)
+			Local $iSegCnt = UBound($aSegs)
+			If $iSegCnt = 0 Then
+				_WriteUtf8NoBom($sRoleFile, "")
+				ContinueLoop
+			EndIf
+
+			; КОНТЕКСТ ДО берем из уже размеченного pass2_roles\ (последние 3 строки с ролями!)
+			Local $sPrevCtx = ""
+			If $i > 1 Then
+				Local $sPrevRolePath = $sRolesDir & "\" & $aChunks[$i - 1]
+				If FileExists($sPrevRolePath) Then
+					$sPrevCtx = _GetEdgeLines(_ReadTextAutoEncoding($sPrevRolePath), 3, True)
+				Else
+					$sPrevCtx = _GetEdgeLines(_ReadTextAutoEncoding($sNormDir & "\" & $aChunks[$i - 1]), 3, True)
+				EndIf
+			EndIf
+			Local $sNextCtx = ""
+			If $i < $iTotal Then
+				$sNextCtx = _GetEdgeLines(_ReadTextAutoEncoding($sNormDir & "\" & $aChunks[$i + 1]), 3, False)
+			EndIf
+
+			Local $sNumbered = ""
+			For $s = 0 To $iSegCnt - 1
+				$sNumbered &= ($s + 1) & ": " & $aSegs[$s][1] & $aSegs[$s][2] & @CRLF
+			Next
+
+			Local $sPayload = ""
+			If $sPrevCtx <> "" Then
+				$sPayload &= "КОНТЕКСТ ДО (уже с ролями, НЕ размечай его):" & @CRLF & $sPrevCtx & @CRLF & @CRLF
+			EndIf
+			$sPayload &= "ТЕКУЩИЙ БЛОК (верни роли для номеров 1.." & $iSegCnt & "):" & @CRLF & StringStripWS($sNumbered, 3)
+			If $sNextCtx <> "" Then
+				$sPayload &= @CRLF & @CRLF & "КОНТЕКСТ ПОСЛЕ (только для понимания, НЕ размечай его):" & @CRLF & $sNextCtx
+			EndIf
+
+			GUICtrlSetData($idLblStatus, "Проход 2/3 (роли) " & $i & " / " & $iTotal & ": " & $aChunks[$i])
+			_UpdateProgressTimer($hTimer, $iP2Run, $iP2ToRun)
+			_Log("Проход 2/3 (роли): " & $aChunks[$i] & " (фрагментов: " & $iSegCnt & ")...")
+
+			Local $sResp2 = _LlamaChatRequest($sP2Sys, $sPayload, 0.15, 600)
+			If $g_bStopRequested Then ExitLoop
+
+			Local $aRoles = _ParsePass2Roles($sResp2, $iSegCnt)
+			_PostCheckFirstPersonRoles($aSegs, $aRoles)
+			_WriteUtf8NoBom($sRoleFile, _FormatRolesFile($aSegs, $aRoles))
+
+			$iP2Run += 1
+			GUICtrlSetData($idProgress, 33 + Round(($i / $iTotal) * 33))
+			_UpdateProgressTimer($hTimer, $iP2Run, $iP2ToRun)
+		Next
+	EndIf
+
+	; =========================================================
+	; ПРОХОД 3: Эмоции по словарю + треугольные теги <> + сборка Drama 3
+	; =========================================================
+	Local $iDone = 0
+	If Not $g_bStopRequested Then
+		Local $iP3ToRun = 0
+		For $c = 1 To $iTotal
+			Local $sChkOut = $sTaggedDir & "\" & $aChunks[$c]
+			If Not ($bSkipDone And FileExists($sChkOut) And FileGetSize($sChkOut) > 20) Then $iP3ToRun += 1
+		Next
+		$hTimer = TimerInit()
+		Local $iP3Run = 0
+		_UpdateProgressTimer($hTimer, 0, $iP3ToRun)
+
+		For $i = 1 To $iTotal
+			If $g_bStopRequested Then ExitLoop
+			Local $sOutFile = $sTaggedDir & "\" & $aChunks[$i]
+			If $bSkipDone And FileExists($sOutFile) And FileGetSize($sOutFile) > 20 Then
+				$iDone += 1
+				GUICtrlSetData($idProgress, 66 + Round(($i / $iTotal) * 34))
+				ContinueLoop
+			EndIf
+
+			Local $aSegs[0][4], $aRoles[0]
+			If Not _LoadRolesFile($sRolesDir & "\" & $aChunks[$i], $aSegs, $aRoles) Then
+				_Log("ОШИБКА (Проход 3): не удалось прочитать роли для " & $aChunks[$i])
+				ContinueLoop
+			EndIf
+
+			Local $iSegCnt = UBound($aSegs)
+			Local $sNumbered = ""
+			For $s = 0 To $iSegCnt - 1
+				$sNumbered &= ($s + 1) & ": [" & $aRoles[$s] & "] " & $aSegs[$s][1] & $aSegs[$s][2] & @CRLF
+			Next
+
+			GUICtrlSetData($idLblStatus, "Проход 3/3 (эмоции) " & $i & " / " & $iTotal & ": " & $aChunks[$i])
+			_UpdateProgressTimer($hTimer, $iP3Run, $iP3ToRun)
+			_Log("Проход 3/3 (эмоции): " & $aChunks[$i] & " (фрагментов: " & $iSegCnt & ")...")
+
+			Local $sResp3 = _LlamaChatRequest($sP3Sys, StringStripWS($sNumbered, 3), 0.25, 800)
+			If $g_bStopRequested Then ExitLoop
+
+			Local $aEmo = _ParsePass3Emotions($sResp3, $iSegCnt)
+			Local $sFinal = _AssembleDrama3FromPasses($aSegs, $aRoles, $aEmo, $aEmoKeys, $aEmoVals, $aEmoTypes)
+			_WriteUtf8NoBom($sOutFile, $sFinal)
+			$iDone += 1
+
+			$iP3Run += 1
+			GUICtrlSetData($idProgress, 66 + Round(($i / $iTotal) * 34))
+			_UpdateProgressTimer($hTimer, $iP3Run, $iP3ToRun)
+		Next
+	EndIf
 
 	_LlamaStop()
 
 	If $g_bStopRequested Then
-		_FinishPipeline("Тегирование остановлено. Готово: " & $iDone & " из " & $iTotal)
+		_FinishPipeline("Тегирование остановлено. Готово финальных: " & $iDone & " из " & $iTotal)
 	Else
 		GUICtrlSetData($idProgress, 100)
-		_FinishPipeline("Тегирование завершено: " & $iDone & " из " & $iTotal & " -> " & $sTaggedDir)
+		_FinishPipeline("3-проходное тегирование завершено: " & $iDone & " из " & $iTotal & " -> " & $sTaggedDir)
 	EndIf
+EndFunc
+
+Func _LoadEmotionsDict(ByRef $aKeys, ByRef $aVals, ByRef $aTypes, ByRef $sKeyListOut)
+	Local $sRaw = _ReadTextAutoEncoding($g_sEmotionsFile)
+	If $sRaw = "" Then Return False
+	Local $aLines = StringSplit(StringReplace($sRaw, @CRLF, @LF), @LF, 2)
+	Local $iCnt = 0
+	$sKeyListOut = ""
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Or StringLeft($sL, 1) = "#" Or StringLeft($sL, 1) = ";" Then ContinueLoop
+		Local $iEq = StringInStr($sL, "=")
+		If $iEq < 2 Then ContinueLoop
+		Local $sK = StringLower(StringStripWS(StringLeft($sL, $iEq - 1), 3))
+		Local $sV = StringStripWS(StringMid($sL, $iEq + 1), 3)
+		If $sK = "" Or $sV = "" Then ContinueLoop
+		Local $sT = "NORMAL"
+		If StringLeft($sV, 5) = "WRAP:" Then
+			$sT = "WRAP"
+			$sV = StringStripWS(StringMid($sV, 6), 3)
+		ElseIf StringLeft($sV, 4) = "TAG:" Then
+			$sT = "TAG"
+			$sV = StringStripWS(StringMid($sV, 5), 3)
+		EndIf
+		ReDim $aKeys[$iCnt + 1]
+		ReDim $aVals[$iCnt + 1]
+		ReDim $aTypes[$iCnt + 1]
+		$aKeys[$iCnt]  = $sK
+		$aVals[$iCnt]  = $sV
+		$aTypes[$iCnt] = $sT
+		$iCnt += 1
+		If $sT <> "TAG" Then
+			$sKeyListOut &= ($sKeyListOut <> "" ? ", " : "") & $sK
+		EndIf
+	Next
+	Return ($iCnt > 0)
+EndFunc
+
+Func _SplitTextToSegments($sText)
+	Local $aLines = StringSplit(StringReplace($sText, @CRLF, @LF), @LF, 2)
+	Local $aOut[0][4]
+	Local $iOut = 0
+
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Then ContinueLoop
+
+		If StringInStr($sL, "[[SEC_TITLE]]") > 0 Then
+			ReDim $aOut[$iOut + 1][4]
+			$aOut[$iOut][0] = $i
+			$aOut[$iOut][1] = ""
+			$aOut[$iOut][2] = $sL
+			$aOut[$iOut][3] = 0
+			$iOut += 1
+			ContinueLoop
+		EndIf
+
+		If StringRegExp($sL, "^[\-—–]\s+") Then
+			Local $sLead = StringRegExpReplace($sL, "^([\-—–]\s+).*$", "$1")
+			Local $sRest = StringRegExpReplace($sL, "^[\-—–]\s+", "")
+			Local $sMarked = StringRegExpReplace($sRest, "([,\.\!\?…])\s+([\-—–]\s+)", "$1" & Chr(1) & "$2")
+			Local $aParts = StringSplit($sMarked, Chr(1), 2)
+			For $p = 0 To UBound($aParts) - 1
+				Local $sPart = StringStripWS($aParts[$p], 3)
+				If $sPart = "" Then ContinueLoop
+				Local $sPref = ($p = 0) ? $sLead : ""
+				If $p > 0 And StringRegExp($sPart, "^[\-—–]\s+") Then
+					$sPref = StringRegExpReplace($sPart, "^([\-—–]\s+).*$", "$1")
+					$sPart = StringRegExpReplace($sPart, "^[\-—–]\s+", "")
+				EndIf
+				ReDim $aOut[$iOut + 1][4]
+				$aOut[$iOut][0] = $i
+				$aOut[$iOut][1] = $sPref
+				$aOut[$iOut][2] = $sPart
+				$aOut[$iOut][3] = ($p > 0) ? 1 : 0
+				$iOut += 1
+			Next
+		Else
+			ReDim $aOut[$iOut + 1][4]
+			$aOut[$iOut][0] = $i
+			$aOut[$iOut][1] = ""
+			$aOut[$iOut][2] = $sL
+			$aOut[$iOut][3] = 0
+			$iOut += 1
+		EndIf
+	Next
+	Return $aOut
+EndFunc
+
+Func _ParsePass2Roles($sResp, $iCount)
+	Local $aRoles[$iCount]
+	For $i = 0 To $iCount - 1
+		$aRoles[$i] = "А"
+	Next
+	Local $aLines = StringSplit(StringReplace($sResp, @CRLF, @LF), @LF, 2)
+	For $i = 0 To UBound($aLines) - 1
+		Local $aM = StringRegExp($aLines[$i], "^\s*(\d+)\s*[:\.\-]\s*\[?\s*([АаAaМмMmЖжFf])", 1)
+		If Not @error Then
+			Local $iIdx = Int($aM[0]) - 1
+			If $iIdx >= 0 And $iIdx < $iCount Then
+				Local $sC = StringUpper($aM[1])
+				If $sC = "M" Or $sC = "М" Then
+					$aRoles[$iIdx] = "М"
+				ElseIf $sC = "F" Or $sC = "Ж" Then
+					$aRoles[$iIdx] = "Ж"
+				Else
+					$aRoles[$iIdx] = "А"
+				EndIf
+			EndIf
+		EndIf
+	Next
+	Return $aRoles
+EndFunc
+
+Func _PostCheckFirstPersonRoles(ByRef $aSegs, ByRef $aRoles)
+	Local $iCnt = UBound($aSegs)
+	For $i = 0 To $iCnt - 1
+		If $aSegs[$i][3] = 1 And StringRegExp(StringLower($aSegs[$i][2]), "(сказал|ответил|спросил|вздохнул|прошептал|подумал|усмехнулся|фыркнул|крикнул|буркнул|кивнул|хмыкнул|протянул|добавил|перебил|пробормотал)\s+я\b") Then
+			Local $iLine = $aSegs[$i][0]
+			For $j = 0 To $iCnt - 1
+				If $aSegs[$j][0] = $iLine Then $aRoles[$j] = "А"
+			Next
+		EndIf
+	Next
+EndFunc
+
+Func _FormatRolesFile(ByRef $aSegs, ByRef $aRoles)
+	Local $sOut = ""
+	For $i = 0 To UBound($aSegs) - 1
+		$sOut &= $aSegs[$i][0] & "|" & $aSegs[$i][3] & "|[" & $aRoles[$i] & "]|" & $aSegs[$i][1] & "|" & $aSegs[$i][2] & @CRLF
+	Next
+	Return $sOut
+EndFunc
+
+Func _LoadRolesFile($sPath, ByRef $aSegs, ByRef $aRoles)
+	If Not FileExists($sPath) Then Return False
+	Local $sRaw = _ReadTextAutoEncoding($sPath)
+	Local $aLines = StringSplit(StringReplace($sRaw, @CRLF, @LF), @LF, 2)
+	Local $iCnt = 0
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Then ContinueLoop
+		Local $aP = StringSplit($sL, "|", 2)
+		If UBound($aP) < 5 Then ContinueLoop
+		ReDim $aSegs[$iCnt + 1][4]
+		ReDim $aRoles[$iCnt + 1]
+		$aSegs[$iCnt][0] = Int($aP[0])
+		$aSegs[$iCnt][3] = Int($aP[1])
+		$aRoles[$iCnt]   = StringRegExpReplace($aP[2], "[\[\]]", "")
+		$aSegs[$iCnt][1] = $aP[3]
+		Local $sBody = $aP[4]
+		For $k = 5 To UBound($aP) - 1
+			$sBody &= "|" & $aP[$k]
+		Next
+		$aSegs[$iCnt][2] = $sBody
+		$iCnt += 1
+	Next
+	Return ($iCnt > 0)
+EndFunc
+
+Func _ParsePass3Emotions($sResp, $iCount)
+	Local $aEmo[$iCount][3]
+	For $i = 0 To $iCount - 1
+		$aEmo[$i][0] = "спокойно"
+		$aEmo[$i][1] = ""
+		$aEmo[$i][2] = ""
+	Next
+	Local $aLines = StringSplit(StringReplace($sResp, @CRLF, @LF), @LF, 2)
+	For $i = 0 To UBound($aLines) - 1
+		Local $aM = StringRegExp($aLines[$i], "^\s*(\d+)\s*[:\.\-]\s*(.+)$", 1)
+		If Not @error Then
+			Local $iIdx = Int($aM[0]) - 1
+			If $iIdx >= 0 And $iIdx < $iCount Then
+				Local $sRest = StringStripWS($aM[1], 3)
+				Local $iPipe = StringInStr($sRest, "|")
+				If $iPipe > 0 Then
+					$aEmo[$iIdx][0] = StringLower(StringStripWS(StringLeft($sRest, $iPipe - 1), 3))
+					Local $sEff = StringLower(StringStripWS(StringMid($sRest, $iPipe + 1), 3))
+					If StringInStr($sEff, "до:") > 0 Then
+						$aEmo[$iIdx][1] = StringStripWS(StringReplace($sEff, "до:", ""), 3)
+					ElseIf StringInStr($sEff, "после:") > 0 Then
+						$aEmo[$iIdx][2] = StringStripWS(StringReplace($sEff, "после:", ""), 3)
+					EndIf
+				Else
+					$aEmo[$iIdx][0] = StringLower($sRest)
+				EndIf
+			EndIf
+		EndIf
+	Next
+	Return $aEmo
+EndFunc
+
+Func _LookupEmotion($sKey, ByRef $aKeys, ByRef $aVals, ByRef $aTypes, ByRef $sTypeOut)
+	$sKey = StringLower(StringStripWS($sKey, 3))
+	For $i = 0 To UBound($aKeys) - 1
+		If $aKeys[$i] = $sKey Then
+			$sTypeOut = $aTypes[$i]
+			Return $aVals[$i]
+		EndIf
+	Next
+	$sTypeOut = ""
+	Return ""
+EndFunc
+
+Func _AssembleDrama3FromPasses(ByRef $aSegs, ByRef $aRoles, ByRef $aEmo, ByRef $aEKeys, ByRef $aEVals, ByRef $aETypes)
+	Local $sOut = ""
+	Local $iPrevLine = -1
+	Local $sLastTag = ""
+
+	For $i = 0 To UBound($aSegs) - 1
+		Local $iLine = $aSegs[$i][0]
+		Local $sPref = $aSegs[$i][1]
+		Local $sBody = $aSegs[$i][2]
+		Local $sRole = $aRoles[$i]
+
+		If $i > 0 Then
+			If $iLine <> $iPrevLine Then
+				$sOut &= @CRLF
+			Else
+				$sOut &= " "
+			EndIf
+		EndIf
+		$iPrevLine = $iLine
+
+		If StringInStr($sBody, "[[SEC_TITLE]]") > 0 Then
+			$sOut &= $sBody
+			$sLastTag = ""
+			ContinueLoop
+		EndIf
+
+		Local $aParts = StringSplit($aEmo[$i][0], "+", 2)
+		Local $sEngEmo = ""
+		Local $sWrapTag = ""
+		For $p = 0 To UBound($aParts) - 1
+			Local $sT = ""
+			Local $sV = _LookupEmotion($aParts[$p], $aEKeys, $aEVals, $aETypes, $sT)
+			If $sV <> "" Then
+				If $sT = "WRAP" Then
+					$sWrapTag = $sV
+				ElseIf $sT = "NORMAL" Then
+					$sEngEmo &= ($sEngEmo <> "" ? ", " : "") & $sV
+				EndIf
+			EndIf
+		Next
+		If $sEngEmo = "" Then $sEngEmo = "conversational, brisk"
+
+		Local $sBracket = ""
+		If $sRole = "М" Then
+			$sBracket = "[male voice, " & $sEngEmo & "]"
+		ElseIf $sRole = "Ж" Then
+			$sBracket = "[female voice, " & $sEngEmo & "]"
+		Else
+			$sBracket = "[" & $sEngEmo & "]"
+		EndIf
+
+		If $sWrapTag <> "" Then
+			$sBody = $sWrapTag & " " & $sBody & $sWrapTag
+		EndIf
+
+		If $aEmo[$i][1] <> "" Then
+			Local $sTPre = ""
+			Local $sVPre = _LookupEmotion($aEmo[$i][1], $aEKeys, $aEVals, $aETypes, $sTPre)
+			If $sVPre <> "" Then $sBody = $sVPre & " " & $sBody
+		EndIf
+		If $aEmo[$i][2] <> "" Then
+			Local $sTPost = ""
+			Local $sVPost = _LookupEmotion($aEmo[$i][2], $aEKeys, $aEVals, $aETypes, $sTPost)
+			If $sVPost <> "" Then $sBody = $sBody & " " & $sVPost
+		EndIf
+
+		If $sBracket = $sLastTag And $sPref = "" And $sRole = "А" Then
+			$sOut &= $sBody
+		Else
+			$sOut &= $sPref & $sBracket & " " & $sBody
+			$sLastTag = $sBracket
+		EndIf
+	Next
+	Return StringStripWS($sOut, 3)
 EndFunc
 
 Func _FormatNumberedCharMap($sCurMap)
@@ -2866,97 +2905,11 @@ Func _LlamaChatRequest($sSysPrompt, $sUserText, $fTemp = 0.4, $iMaxTokens = 1200
 	Return _JsonUnescape($aMatch[0])
 EndFunc
 
-Func _JsonEscape($s)
-	$s = StringRegExpReplace($s, "[\x00-\x08\x0B\x0C\x0E-\x1F]", "")
-	$s = StringReplace($s, "\", "\\")
-	$s = StringReplace($s, '"', '\"')
-	$s = StringReplace($s, @CRLF, "\n")
-	$s = StringReplace($s, @CR, "\n")
-	$s = StringReplace($s, @LF, "\n")
-	$s = StringReplace($s, @TAB, "\t")
-	Return $s
-EndFunc
-
-Func _JsonUnescape($s)
-	$s = StringReplace($s, "\n", @CRLF)
-	$s = StringReplace($s, "\r", "")
-	$s = StringReplace($s, "\t", @TAB)
-	$s = StringReplace($s, '\"', '"')
-	$s = StringReplace($s, "\\", "\")
-
-	Local $aUni = StringRegExp($s, "\\u([0-9a-fA-F]{4})", 3)
-	If Not @error Then
-		For $i = 0 To UBound($aUni) - 1
-			$s = StringReplace($s, "\u" & $aUni[$i], ChrW(Dec($aUni[$i])))
-		Next
-	EndIf
-
-	Return StringStripWS($s, 3)
-EndFunc
 
 ; =========================================================
 ; ОЗВУЧКА DRAMA 3 (БЕЗ АВТОСБОРКИ MP3) + ОПЦИОНАЛЬНЫЙ АВТО-QC
 ; =========================================================
 
-Func _RunFullPipeline()
-	$g_bStopRequested = False
-	_LlamaStop(True) ; На всякий случай освобождаем VRAM перед Drama 3
-
-	_SetActionButtonsState(True)
-	GUICtrlSetData($idProgress, 0)
-	GUICtrlSetData($idLblStatus, "Подготовка проекта...")
-
-	Local $sProjDir = _PrepareAndSplitBook()
-	If @error = 2 Then
-		_FinishPipeline("Операция отменена.")
-		Return
-	ElseIf $sProjDir = "" Then
-		_FinishPipeline("Ошибка подготовки проекта.")
-		Return
-	EndIf
-
-	_SaveProjectEngineSettings($sProjDir)
-
-	Local $sChunksDir = $sProjDir & "\chunks"
-	Local $sTaggedDir = $sProjDir & "\tagged"
-	Local $sWavDir    = $sProjDir & "\wav"
-
-	; Автоматически берём tagged\, если там уже есть файлы
-	Local $sTextSrcDir = $sChunksDir
-	Local $aTagChk = _FileListToArray($sTaggedDir, "*.txt", $FLTA_FILES)
-	If Not @error And $aTagChk[0] > 0 Then
-		$sTextSrcDir = $sTaggedDir
-		_Log("Используются размеченные куски из: " & $sTaggedDir)
-	EndIf
-
-	; === Этап 1: Озвучка кусков через audiocpp_cli.exe (--request-sequence) ===
-	Local $bSkipDone = (BitAND(GUICtrlRead($idChkSkip), $GUI_CHECKED) = $GUI_CHECKED)
-	Local $bOk = _GenerateWavBatch($sTextSrcDir, $sWavDir, $bSkipDone)
-
-	If $g_bStopRequested Then
-		_FinishPipeline("Остановлено пользователем. Готовые WAV сохранены.")
-		Return
-	EndIf
-
-	If Not $bOk Then
-		_FinishPipeline("Озвучка завершилась с ошибкой.")
-		Return
-	EndIf
-
-	; === Этап 2 (опционально): Авто-QC на CPU ===
-	Local $bAutoQc = (BitAND(GUICtrlRead($idChkAutoQc), $GUI_CHECKED) = $GUI_CHECKED)
-	If $bAutoQc Then
-		_Log("Озвучка завершена. Запуск автоматической проверки QC (Whisper CPU)...")
-		_RunQcCore($sProjDir)
-		If $g_bStopRequested Then
-			_FinishPipeline("Авто-QC остановлен пользователем.")
-			Return
-		EndIf
-	EndIf
-
-	GUICtrlSetData($idProgress, 100)
-	_FinishPipeline("Озвучка завершена! Для сборки глав нажмите «Собрать MP3».")
-EndFunc
 
 Func _FinishPipeline($sStatusText)
 	_PreventSleep(False)
@@ -2966,1473 +2919,26 @@ Func _FinishPipeline($sStatusText)
 	_Log($sStatusText)
 EndFunc
 
-Func _LoadVoiceRefData($sComboVal, ByRef $sWavOut, ByRef $sRefTextOut)
-	$sWavOut = ""
-	$sRefTextOut = ""
-	Local $sClean = StringRegExpReplace(StringStripWS($sComboVal, 3), "\s+\(нет \.txt\)$", "")
-	If $sClean = "" Or $sClean = "Нет" Or StringLeft($sClean, 1) = "(" Then Return False
-
-	Local $sWav = $g_sVoicesDir & "\" & $sClean & ".wav"
-	Local $sTxt = $g_sVoicesDir & "\" & $sClean & ".txt"
-	If Not FileExists($sWav) Or Not FileExists($sTxt) Then
-		_Log("ОШИБКА: для голоса " & $sClean & " нужен и .wav, и .txt в папке voices\")
-		Return False
-	EndIf
-
-	Local $sRef = StringStripWS(_ReadTextAutoEncoding($sTxt), 3)
-	$sRef = StringRegExpReplace($sRef, "\r?\n", " ")
-	$sWavOut = $sWav
-	$sRefTextOut = $sRef
-	Return True
-EndFunc
-
-; Защита от перескока голоса внутри одной реплики (когда LLM вставляет чужой тег перед упомянутым именем).
-; В пределах одной строки прямой речи говорящий не может смениться без возврата к словам автора (тегу без male/female voice).
-Func _SanitizeVoiceSwitchesInLine($sText)
-	Local $sNorm = StringReplace($sText, @CRLF, @LF)
-	$sNorm = StringReplace($sNorm, @CR, @LF)
-	Local $aLines = StringSplit($sNorm, @LF, 2)
-	Local $sOut = ""
-
-	For $i = 0 To UBound($aLines) - 1
-		Local $sLine = $aLines[$i]
-		If StringInStr($sLine, "[") > 0 Then
-			Local $iPos = 1
-			Local $iLen = StringLen($sLine)
-			Local $bInDialogueVoice = False
-			Local $sCleanLine = ""
-
-			While $iPos <= $iLen
-				Local $aTag = StringRegExp($sLine, "(~?\[[^\]]+\])", 1, $iPos)
-				Local $iErr = @error
-				Local $iTagEnd = @extended
-				If $iErr Or Not IsArray($aTag) Or $iTagEnd <= $iPos Then
-					$sCleanLine &= StringMid($sLine, $iPos)
-					ExitLoop
-				EndIf
-
-				Local $sTagFull  = $aTag[0]
-				Local $iTagStart = $iTagEnd - StringLen($sTagFull)
-				If $iTagStart > $iPos Then
-					$sCleanLine &= StringMid($sLine, $iPos, $iTagStart - $iPos)
-				EndIf
-
-				Local $sTagClean = (StringLeft($sTagFull, 1) = "~") ? StringTrimLeft($sTagFull, 1) : $sTagFull
-				Local $sTagInner = StringStripWS(StringMid($sTagClean, 2, StringLen($sTagClean) - 2), 3)
-				Local $bKeepTag  = StringRegExp($sTagInner, "(?i)^((long\s+)?pause|sighs?|soft\s+laugh|laughs?|laughing|chuckles?|giggles?|gasps?|coughs?|clears\s+throat|inhales?|exhales?|shaky\s+breath|breath|sobs?|snorts?|groans?|yawns?)$")
-
-				If $bKeepTag Then
-					$sCleanLine &= $sTagClean
-				ElseIf StringRegExp($sTagInner, "(?i)\b(?:fe)?male\s+voice\b") Then
-					If $bInDialogueVoice Then
-						; Уже активен голосовой тег на этой строке без возврата к автору - вырезаем лишний перескок
-					Else
-						$bInDialogueVoice = True
-						$sCleanLine &= $sTagClean
-					EndIf
-				Else
-					$bInDialogueVoice = False
-					$sCleanLine &= $sTagClean
-				EndIf
-
-				$iPos = $iTagEnd
-			WEnd
-
-			$sLine = StringRegExpReplace($sCleanLine, "[ \t]{2,}", " ")
-			$sLine = StringRegExpReplace($sLine, " ([\.,!\?;:])", "$1")
-		EndIf
-
-		If $i > 0 Then $sOut &= @CRLF
-		$sOut &= $sLine
-	Next
-
-	Return $sOut
-EndFunc
-
-; Разбивает текст отрезка на блоки [голос, текст] (v11 - без ~):
-; - женский голос: по тегу female voice
-; - второй мужской голос: по тегу male voice (с границами слова)
-; - автор: все остальное (включая реплики рассказчика «я» без male/female voice)
-Func _CleanVoiceSegmentText($sSeg)
-	$sSeg = StringReplace($sSeg, @CRLF, @LF)
-	$sSeg = StringReplace($sSeg, @CR, @LF)
-	$sSeg = StringStripWS($sSeg, 3)
-	If $sSeg = "" Then Return ""
-
-	; Убираем висячие дефисы/тире диалога и переносы в самом конце подкуска (например "\n-" или " -")
-	$sSeg = StringRegExpReplace($sSeg, "(?:[\r\n\s]*[-–—]+)+\s*$", "")
-	; Убираем одиночный ведущий дефис/тире перед тегом (например "- [young...] ...")
-	$sSeg = StringRegExpReplace($sSeg, "^\s*[-–—]+\s*(?=\[)", "")
-	; Убираем пустую строку с одиночным дефисом в самом начале
-	$sSeg = StringRegExpReplace($sSeg, "^\s*[-–—]+\s*\n+", "")
-	$sSeg = StringStripWS($sSeg, 3)
-	Return $sSeg
-EndFunc
-
-Func _HasSpokenChars($sSeg)
-	Local $sNoTags = StringRegExpReplace($sSeg, "~?\[[^\]]*\]", "")
-	Return (StringRegExp($sNoTags, "[A-Za-zА-Яа-яЁё0-9]") = 1)
-EndFunc
-
-Func _SplitChunkByVoices($sText, $bUseMale, $bUseFemale)
-	Local $aRes[0][2] ; [i][0] = "author"|"male"|"female", [i][1] = текст
-	$sText = StringStripWS($sText, 3)
-	If $sText = "" Then Return $aRes
-
-	; Страховка от перескоков голоса внутри одной строки (работает и для ранее тегированных файлов)
-	$sText = _SanitizeVoiceSwitchesInLine($sText)
-
-	; Если дополнительные голоса не выбраны - весь отрезок идет одним запросом Автора (с очисткой ~ и висячих дефисов)
-	If Not $bUseMale And Not $bUseFemale Then
-		Local $sSingle = _CleanVoiceSegmentText(StringRegExpReplace($sText, "~(\[[^\]]+\])", "$1"))
-		If _HasSpokenChars($sSingle) Then
-			ReDim $aRes[1][2]
-			$aRes[0][0] = "author"
-			$aRes[0][1] = $sSingle
-		EndIf
-		Return $aRes
-	EndIf
-
-	Local $iPos = 1
-	Local $iLen = StringLen($sText)
-	Local $sCurVoice = "author"
-	Local $sCurBuf   = ""
-
-	While $iPos <= $iLen
-		Local $aTag = StringRegExp($sText, "(~?\[[^\]]+\])", 1, $iPos)
-		Local $iErr = @error
-		Local $iTagEnd = @extended
-		If $iErr Or Not IsArray($aTag) Or $iTagEnd <= $iPos Then
-			$sCurBuf &= StringMid($sText, $iPos)
-			ExitLoop
-		EndIf
-
-		Local $sTagFull  = $aTag[0]
-		Local $iTagStart = $iTagEnd - StringLen($sTagFull)
-
-		; Текст перед найденным тегом относится к текущему голосу
-		If $iTagStart > $iPos Then
-			$sCurBuf &= StringMid($sText, $iPos, $iTagStart - $iPos)
-		EndIf
-
-		Local $bHasTilde = (StringLeft($sTagFull, 1) = "~")
-		Local $sTagClean = $bHasTilde ? StringTrimLeft($sTagFull, 1) : $sTagFull
-		Local $sTagInner = StringStripWS(StringMid($sTagClean, 2, StringLen($sTagClean) - 2), 3)
-
-		; Паузы и короткие невербальные теги (вздохи, смешки) голос не переключают
-		Local $sNextVoice = $sCurVoice
-		Local $bKeepVoiceTag = StringRegExp($sTagInner, "(?i)^((long\s+)?pause|sighs?|soft\s+laugh|laughs?|laughing|chuckles?|giggles?|gasps?|coughs?|clears\s+throat|inhales?|exhales?|shaky\s+breath|breath|sobs?|snorts?|groans?|yawns?)$")
-
-		If Not $bKeepVoiceTag Then
-			If $bUseFemale And StringRegExp($sTagInner, "(?i)\bfemale\s+voice\b") Then
-				$sNextVoice = "female"
-			ElseIf $bUseMale And StringRegExp($sTagInner, "(?i)\bmale\s+voice\b") Then
-				$sNextVoice = "male"
-			Else
-				$sNextVoice = "author"
-			EndIf
-		EndIf
-
-		; Переключаем голос, только если в буфере после чистки есть реальные буквы/цифры (а не одиночный дефис "-")
-		If $sNextVoice <> $sCurVoice Then
-			Local $sCleanBuf = _CleanVoiceSegmentText($sCurBuf)
-			If _HasSpokenChars($sCleanBuf) Then
-				Local $iIdx = UBound($aRes)
-				ReDim $aRes[$iIdx + 1][2]
-				$aRes[$iIdx][0] = $sCurVoice
-				$aRes[$iIdx][1] = $sCleanBuf
-				$sCurBuf = $sTagClean
-			Else
-				; В буфере были только знаки препинания/дефис/пробелы - отбрасываем мусор, чтобы не плодить пустой запрос
-				$sCurBuf = $sTagClean
-			EndIf
-			$sCurVoice = $sNextVoice
-		Else
-			$sCurBuf &= $sTagClean
-		EndIf
-
-		$iPos = $iTagEnd
-	WEnd
-
-	Local $sFinal = _CleanVoiceSegmentText($sCurBuf)
-	If $sFinal <> "" Then
-		If _HasSpokenChars($sFinal) Then
-			Local $iIdx = UBound($aRes)
-			ReDim $aRes[$iIdx + 1][2]
-			$aRes[$iIdx][0] = $sCurVoice
-			$aRes[$iIdx][1] = $sFinal
-		ElseIf UBound($aRes) > 0 And StringInStr($sFinal, "[") > 0 Then
-			; Если в хвосте остался только невербальный тег вроде [pause], приклеиваем к предыдущему блоку
-			$aRes[UBound($aRes) - 1][1] &= " " & $sFinal
-		EndIf
-	EndIf
-
-	Return $aRes
-EndFunc
-
-; Собирает уже готовые отрезки из временной папки _seq_tmp в wav\ (1 часть -> перенос, >1 части -> ffmpeg concat)
-Func _FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, ByRef $aPlan, $sFfmpeg, $bFinalPass = False)
-	Local $iCount = UBound($aPlan)
-	Local $iNewlyDone = 0
-
-	For $i = 0 To $iCount - 1
-		If $aPlan[$i][2] = 1 Then ContinueLoop ; уже собран
-
-		Local $sBase  = $aPlan[$i][0]
-		Local $iParts = Number($aPlan[$i][1])
-		Local $sDst   = $sWavDir & "\" & $sBase & ".wav"
-
-		; Пока audiocpp_cli работает (или был убит по СТОП), забираем кусок только если уже появился первый файл следующего отрезка
-		If Not $bFinalPass Then
-			If $i + 1 >= $iCount Then ContinueLoop
-			Local $sNextFirst = ($aPlan[$i + 1][1] = 1) ? ($sSeqOutDir & "\" & $aPlan[$i + 1][0] & ".wav") : ($sSeqOutDir & "\" & $aPlan[$i + 1][0] & "_p01.wav")
-			If Not FileExists($sNextFirst) Then ContinueLoop
-		EndIf
-
-		If $iParts = 1 Then
-			Local $sSrc = $sSeqOutDir & "\" & $sBase & ".wav"
-			If FileExists($sSrc) And FileGetSize($sSrc) > 1000 Then
-				If FileMove($sSrc, $sDst, 1) Then
-					$aPlan[$i][2] = 1
-					$iNewlyDone += 1
-				EndIf
-			EndIf
-		Else
-			Local $bAllReady = True
-			Local $sConcatList = ""
-			For $p = 1 To $iParts
-				Local $sPartWav = $sSeqOutDir & "\" & $sBase & StringFormat("_p%02d.wav", $p)
-				If Not FileExists($sPartWav) Or FileGetSize($sPartWav) <= 1000 Then
-					$bAllReady = False
-					ExitLoop
-				EndIf
-				$sConcatList &= "file '" & StringReplace($sPartWav, "\", "/") & "'" & @CRLF
-			Next
-
-			If $bAllReady Then
-				Local $sListFile = $sSeqOutDir & "\_concat_" & $sBase & ".txt"
-				_WriteUtf8NoBom($sListFile, $sConcatList)
-				Local $sCmd = '"' & $sFfmpeg & '" -y -f concat -safe 0 -i "' & $sListFile & '" -c copy "' & $sDst & '"'
-				Local $iRet = RunWait($sCmd, $g_sBinDir, @SW_HIDE)
-				FileDelete($sListFile)
-
-				If $iRet = 0 And FileExists($sDst) And FileGetSize($sDst) > 1000 Then
-					For $p = 1 To $iParts
-						FileDelete($sSeqOutDir & "\" & $sBase & StringFormat("_p%02d.wav", $p))
-					Next
-					$aPlan[$i][2] = 1
-					$iNewlyDone += 1
-				Else
-					_Log("ОШИБКА ffmpeg при склейке отрезка " & $sBase & ".wav (код " & $iRet & ")")
-				EndIf
-			EndIf
-		EndIf
-	Next
-
-	Return $iNewlyDone
-EndFunc
-
-Func _GenerateWavBatch($sTextDir, $sWavDir, $bSkipDone)
-	Local $sCli    = $g_sBinDir & "\audiocpp_cli.exe"
-	Local $sFfmpeg = $g_sBinDir & "\ffmpeg.exe"
-	If Not FileExists($sCli) Then
-		_Log("ОШИБКА: не найден Bin\audiocpp_cli.exe")
-		Return False
-	EndIf
-
-	Local $sModelPath = StringStripWS(GUICtrlRead($idInModel), 3)
-	If $sModelPath = "" Or Not FileExists($sModelPath) Then
-		_Log("ОШИБКА: не выбрана или не найдена модель .gguf")
-		Return False
-	EndIf
-
-	; Загружаем референс Автора (обязателен)
-	Local $sAuthorWav = "", $sAuthorRef = ""
-	If Not _LoadVoiceRefData(GUICtrlRead($idCmbVoiceAuthor), $sAuthorWav, $sAuthorRef) Then
-		Return False
-	EndIf
-
-	; Загружаем опциональные голоса (Мужской и Женский)
-	Local $sMaleWav = "", $sMaleRef = "", $bUseMale = False
-	Local $sMaleSel = StringStripWS(GUICtrlRead($idCmbVoiceMale), 3)
-	If $sMaleSel <> "" And $sMaleSel <> "Нет" Then
-		If Not _LoadVoiceRefData($sMaleSel, $sMaleWav, $sMaleRef) Then Return False
-		If StringLower($sMaleWav) <> StringLower($sAuthorWav) Then $bUseMale = True
-	EndIf
-
-	Local $sFemaleWav = "", $sFemaleRef = "", $bUseFemale = False
-	Local $sFemaleSel = StringStripWS(GUICtrlRead($idCmbVoiceFemale), 3)
-	If $sFemaleSel <> "" And $sFemaleSel <> "Нет" Then
-		If Not _LoadVoiceRefData($sFemaleSel, $sFemaleWav, $sFemaleRef) Then Return False
-		If StringLower($sFemaleWav) <> StringLower($sAuthorWav) Then $bUseFemale = True
-	EndIf
-
-	If ($bUseMale Or $bUseFemale) And Not FileExists($sFfmpeg) Then
-		_Log("ОШИБКА: для склейки многоголосой озвучки требуется Bin\ffmpeg.exe")
-		Return False
-	EndIf
-
-	Local $aTxt = _FileListToArray($sTextDir, "*.txt", $FLTA_FILES)
-	If @error Or $aTxt[0] = 0 Then
-		_Log("ОШИБКА: нет .txt кусков в " & $sTextDir)
-		Return False
-	EndIf
-	_ArraySort($aTxt, 0, 1)
-
-	Local $sSeqOutDir = $sWavDir & "\_seq_tmp"
-	If FileExists($sSeqOutDir) Then DirRemove($sSeqOutDir, 1)
-	DirCreate($sSeqOutDir)
-
-	Local $sTemp = StringReplace(StringStripWS(GUICtrlRead($idInTemp), 3), ",", ".")
-	Local $sTopP = StringReplace(StringStripWS(GUICtrlRead($idInTopP), 3), ",", ".")
-	Local $sTopK = StringStripWS(GUICtrlRead($idInTopK), 3)
-	If Not StringRegExp($sTemp, "^\d+(\.\d+)?$") Then $sTemp = "1.0"
-	If Not StringRegExp($sTopP, "^\d+(\.\d+)?$") Then $sTopP = "0.9"
-	If Not StringRegExp($sTopK, "^\d+$") Then $sTopK = "4097"
-
-	; Формируем batch.json и план сборки отрезков
-	Local $aPlan[0][3] ; [i][0] = baseName, [i][1] = partsCount, [i][2] = doneFlag (0/1)
-	Local $sJsonReqs = ""
-	Local $iToGenChunks = 0
-	Local $iTotalReqs   = 0
-	Local $iTotal       = $aTxt[0]
-
-	For $i = 1 To $iTotal
-		Local $sBase = StringRegExpReplace($aTxt[$i], "\.txt$", "")
-		Local $sTargetWav = $sWavDir & "\" & $sBase & ".wav"
-		If $bSkipDone And FileExists($sTargetWav) And FileGetSize($sTargetWav) > 1000 Then
-			ContinueLoop
-		EndIf
-
-		Local $sChunkText = StringStripWS(_ReadTextAutoEncoding($sTextDir & "\" & $aTxt[$i]), 3)
-		If $sChunkText = "" Then ContinueLoop
-
-		Local $aSegs = _SplitChunkByVoices($sChunkText, $bUseMale, $bUseFemale)
-		Local $iParts = UBound($aSegs)
-		If $iParts = 0 Then ContinueLoop
-
-		Local $iPlanIdx = UBound($aPlan)
-		ReDim $aPlan[$iPlanIdx + 1][3]
-		$aPlan[$iPlanIdx][0] = $sBase
-		$aPlan[$iPlanIdx][1] = $iParts
-		$aPlan[$iPlanIdx][2] = 0
-		$iToGenChunks += 1
-
-		For $p = 0 To $iParts - 1
-			Local $sReqId = ($iParts = 1) ? $sBase : ($sBase & StringFormat("_p%02d", $p + 1))
-			Local $sVRole = $aSegs[$p][0]
-			Local $sVText = $aSegs[$p][1]
-			Local $sUseWav = $sAuthorWav
-			Local $sUseRef = $sAuthorRef
-
-			If $sVRole = "male" Then
-				$sUseWav = $sMaleWav
-				$sUseRef = $sMaleRef
-			ElseIf $sVRole = "female" Then
-				$sUseWav = $sFemaleWav
-				$sUseRef = $sFemaleRef
-			EndIf
-
-			If $sJsonReqs <> "" Then $sJsonReqs &= "," & @CRLF
-			$sJsonReqs &= '    {' & @CRLF & _
-					'      "id": "' & _JsonEscape($sReqId) & '",' & @CRLF & _
-					'      "text": "' & _JsonEscape($sVText) & '",' & @CRLF & _
-					'      "voice_ref": "' & _JsonEscape($sUseWav) & '",' & @CRLF & _
-					'      "reference_text": "' & _JsonEscape($sUseRef) & '",' & @CRLF & _
-					'      "temperature": ' & $sTemp & ',' & @CRLF & _
-					'      "top_p": ' & $sTopP & ',' & @CRLF & _
-					'      "top_k": ' & $sTopK & @CRLF & _
-					'    }'
-			$iTotalReqs += 1
-		Next
-	Next
-
-	If $iToGenChunks = 0 Then
-		DirRemove($sSeqOutDir, 1)
-		_Log("Все WAV-куски уже готовы (пропущено: " & $iTotal & ").")
-		Return True
-	EndIf
-
-	If Not _CheckVramBeforeLaunch("Drama 3") Then
-		DirRemove($sSeqOutDir, 1)
-		Return False
-	EndIf
-
-	Local $sBatchJson = $sSeqOutDir & "\batch.json"
-	Local $sJsonFull  = "{" & @CRLF & '  "requests": [' & @CRLF & $sJsonReqs & @CRLF & "  ]" & @CRLF & "}"
-	If Not _WriteUtf8NoBom($sBatchJson, $sJsonFull) Then
-		_Log("ОШИБКА: не удалось записать " & $sBatchJson)
-		DirRemove($sSeqOutDir, 1)
-		Return False
-	EndIf
-
-	Local $iCpuLayers = _GetEffectiveCpuLayers()
-	Local $iVoiceCnt  = 1 + ($bUseMale ? 1 : 0) + ($bUseFemale ? 1 : 0)
-
-	Local $sCmd = '"' & $sCli & '"' & _
-			' --task tts --family fish_drama3 --backend cuda' & _
-			' --model "' & $sModelPath & '"' & _
-			' --request-sequence "' & $sBatchJson & '"' & _
-			' --out-dir "' & $sSeqOutDir & '"' & _
-			' --moe-cpu-expert-layers ' & $iCpuLayers
-
-	_PreventSleep(True)
-	_Log("Запрет сна системы включен (экран может гаснуть).")
-
-	_Log("Запуск Drama 3 (голосов: " & $iVoiceCnt & ", отрезков: " & $iToGenChunks & " из " & $iTotal & ", запросов в JSON: " & $iTotalReqs & ", слоев в RAM: " & $iCpuLayers & ")...")
-	GUICtrlSetData($idLblStatus, "Озвучка Drama 3: загрузка модели и старт (0/" & $iToGenChunks & ")...")
-	_Log("CMD: " & $sCmd)
-	$g_iRunningPid = Run($sCmd, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
-
-	If $g_iRunningPid = 0 Then
-		_PreventSleep(False)
-		_Log("ОШИБКА: не удалось запустить audiocpp_cli.exe")
-		DirRemove($sSeqOutDir, 1)
-		Return False
-	EndIf
-
-	Local $sBuf = ""
-	Local $iDone = 0
-	Local $iAlreadyDone = $iTotal - $iToGenChunks
-	Local $hTtsTimer = TimerInit()
-	Local $iLastCheck = TimerInit()
-	_UpdateProgressTimer($hTtsTimer, 0, $iToGenChunks)
-
-	While ProcessExists($g_iRunningPid)
-		Switch GUIGetMsg()
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				_PreventSleep(False)
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $sFfmpeg, False)
-				DirRemove($sSeqOutDir, 1)
-				_SaveSettings()
-				Exit
-			Case $idBtnStop
-				$g_bStopRequested = True
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				ExitLoop
-		EndSwitch
-
-		Local $sChunk = StdoutRead($g_iRunningPid)
-		If $sChunk <> "" Then
-			$sBuf &= $sChunk
-			Local $aLines = StringSplit($sBuf, @LF)
-			$sBuf = $aLines[$aLines[0]]
-			For $k = 1 To $aLines[0] - 1
-				Local $sLine = StringStripWS($aLines[$k], 3)
-				If $sLine = "" Then ContinueLoop
-				If StringInStr($sLine, "CUDA Graph id") And StringInStr($sLine, "reused") Then ContinueLoop
-				If StringInStr($sLine, "ggml_backend_cuda_graph_compute") Then ContinueLoop
-				_Log("[CLI] " & $sLine)
-			Next
-		EndIf
-
-		If TimerDiff($iLastCheck) > 900 Then
-			$iLastCheck = TimerInit()
-			_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $sFfmpeg, False)
-			Local $aWavNow = _FileListToArray($sWavDir, "*.wav", $FLTA_FILES)
-			If Not @error Then
-				$iDone = $aWavNow[0]
-				Local $iPct = Round(($iDone / $iTotal) * 100)
-				If $iPct > 99 Then $iPct = 99
-				GUICtrlSetData($idProgress, $iPct)
-				GUICtrlSetData($idLblStatus, "Озвучка Drama 3: готово " & $iDone & " из " & $iTotal & " кусков (" & $iPct & "%)")
-				Local $iDoneInRun = $iDone - $iAlreadyDone
-				If $iDoneInRun < 0 Then $iDoneInRun = 0
-				_UpdateProgressTimer($hTtsTimer, $iDoneInRun, $iToGenChunks)
-			Else
-				_UpdateProgressTimer($hTtsTimer, 0, $iToGenChunks)
-			EndIf
-		EndIf
-
-		Sleep(30)
-	WEnd
-
-	$sBuf &= StdoutRead($g_iRunningPid)
-	If StringStripWS($sBuf, 3) <> "" Then
-		Local $aTail = StringSplit($sBuf, @LF)
-		For $k = 1 To $aTail[0]
-			Local $sTailLine = StringStripWS($aTail[$k], 3)
-			If $sTailLine = "" Then ContinueLoop
-			If StringInStr($sTailLine, "CUDA Graph id") And StringInStr($sTailLine, "reused") Then ContinueLoop
-			If StringInStr($sTailLine, "ggml_backend_cuda_graph_compute") Then ContinueLoop
-			_Log("[CLI] " & $sTailLine)
-		Next
-	EndIf
-
-	; Финальная сборка оставшихся готовых отрезков
-	_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $sFfmpeg, Not $g_bStopRequested)
-
-	_PreventSleep(False)
-	_Log("Запрет сна системы снят.")
-
-	DirRemove($sSeqOutDir, 1)
-	Return (Not $g_bStopRequested)
-EndFunc
 
 ; =========================================================
 ; РУЧНАЯ СБОРКА MP3 (ТОЛЬКО ПРИ 100% НАЛИЧИИ ВСЕХ БЛОКОВ)
 ; =========================================================
 
-Func _RunMp3AssemblyOnly()
-	Local $sProjDir = _ResolveCurrentProjectDir()
-	If $sProjDir = "" Then
-		MsgBox(48, "Сборка MP3", "Сначала загрузите проект через «Проекты...» или выберите книгу.", 0, $hGUI)
-		Return
-	EndIf
-
-	Local $sChunksDir = $sProjDir & "\chunks"
-	Local $sTaggedDir = $sProjDir & "\tagged"
-	Local $sWavDir    = $sProjDir & "\wav"
-	Local $sMp3Dir    = $sProjDir & "\mp3"
-	DirCreate($sMp3Dir)
-
-	Local $sFfmpeg = $g_sBinDir & "\ffmpeg.exe"
-	If Not FileExists($sFfmpeg) Then
-		_Log("ОШИБКА: не найден Bin\ffmpeg.exe")
-		MsgBox(16, "Сборка MP3", "Не найден Bin\ffmpeg.exe для сборки MP3.", 0, $hGUI)
-		Return
-	EndIf
-
-	; Определяем полный список ожидаемых блоков (chunks\ или tagged\)
-	Local $aExpected = _FileListToArray($sChunksDir, "*.txt", $FLTA_FILES)
-	If @error Or Not IsArray($aExpected) Or $aExpected[0] = 0 Then
-		$aExpected = _FileListToArray($sTaggedDir, "*.txt", $FLTA_FILES)
-		If @error Or Not IsArray($aExpected) Or $aExpected[0] = 0 Then
-			MsgBox(48, "Сборка MP3", "В проекте не найдены текстовые блоки (chunks\ или tagged\).", 0, $hGUI)
-			Return
-		EndIf
-	EndIf
-	_ArraySort($aExpected, 0, 1)
-
-	Local $aMissing[0]
-	Local $iTotal = $aExpected[0]
-	For $i = 1 To $iTotal
-		Local $sBase = StringRegExpReplace($aExpected[$i], "\.txt$", "")
-		Local $sWavPath = $sWavDir & "\" & $sBase & ".wav"
-		If Not FileExists($sWavPath) Or FileGetSize($sWavPath) <= 1000 Then
-			_ArrayAdd($aMissing, $sBase & ".wav")
-		EndIf
-	Next
-
-	If UBound($aMissing) > 0 Then
-		Local $iMissCnt = UBound($aMissing)
-		Local $sSample = ""
-		Local $iMaxShow = ($iMissCnt > 12) ? 12 : $iMissCnt
-		For $m = 0 To $iMaxShow - 1
-			If $sSample <> "" Then $sSample &= ", "
-			$sSample &= $aMissing[$m]
-		Next
-		If $iMissCnt > $iMaxShow Then $sSample &= " и еще " & ($iMissCnt - $iMaxShow)
-
-		_Log("Сборка MP3 отменена: не хватает " & $iMissCnt & " из " & $iTotal & " WAV-блоков (" & $sSample & ").")
-		MsgBox(48, "Недостаточно блоков для сборки MP3", _
-				"Догенерируйте, пожалуйста, недостающие блоки." & @CRLF & @CRLF & _
-				"Готово WAV: " & ($iTotal - $iMissCnt) & " из " & $iTotal & @CRLF & _
-				"Не хватает (" & $iMissCnt & "): " & $sSample, 0, $hGUI)
-		Return
-	EndIf
-
-	$g_bStopRequested = False
-	_SetActionButtonsState(True)
-	GUICtrlSetData($idProgress, 0)
-	GUICtrlSetData($idLblStatus, "Сборка глав в MP3...")
-	_Log("Проверка комплектности WAV пройдена (100%: " & $iTotal & "/" & $iTotal & "). Начинаем сборку MP3...")
-
-	_AssembleMp3ByChapters($sWavDir, $sMp3Dir, $sProjDir)
-
-	If $g_bStopRequested Then
-		_FinishPipeline("Сборка MP3 остановлена пользователем.")
-	Else
-		GUICtrlSetData($idProgress, 100)
-		_FinishPipeline("Сборка MP3 завершена! Файлы в " & $sMp3Dir)
-	EndIf
-EndFunc
-
-Func _AssembleMp3ByChapters($sWavDir, $sMp3Dir, $sProjDir)
-	Local $sFfmpeg = $g_sBinDir & "\ffmpeg.exe"
-	If Not FileExists($sFfmpeg) Then
-		_Log("ВНИМАНИЕ: Bin\ffmpeg.exe не найден, сборка MP3 пропущена.")
-		Return
-	EndIf
-
-	Local $aWavs = _FileListToArray($sWavDir, "*.wav", $FLTA_FILES)
-	If @error Or $aWavs[0] = 0 Then
-		_Log("Нет готовых .wav файлов для сборки MP3.")
-		Return
-	EndIf
-
-	_ArraySort($aWavs, 0, 1)
-
-	Local $sCurChap = ""
-	Local $sConcatText = ""
-	Local $sSafeName = IniRead($sProjDir & "\project.ini", "Project", "SafeName", "book")
-	Local $iTotalWavs = $aWavs[0]
-
-	For $i = 1 To $iTotalWavs
-		If $g_bStopRequested Then Return
-		Local $sChap = StringLeft($aWavs[$i], 2)
-		If $sCurChap = "" Then $sCurChap = $sChap
-
-		If $sChap <> $sCurChap Then
-			_RunFfmpegConcat($sFfmpeg, $sWavDir, $sMp3Dir & "\" & $sSafeName & "_ch" & $sCurChap & ".mp3", $sConcatText)
-			$sCurChap = $sChap
-			$sConcatText = ""
-			GUICtrlSetData($idProgress, Round(($i / $iTotalWavs) * 100))
-		EndIf
-
-		$sConcatText &= "file '" & StringReplace($sWavDir & "\" & $aWavs[$i], "\", "/") & "'" & @CRLF
-	Next
-
-	If $sConcatText <> "" And Not $g_bStopRequested Then
-		_RunFfmpegConcat($sFfmpeg, $sWavDir, $sMp3Dir & "\" & $sSafeName & "_ch" & $sCurChap & ".mp3", $sConcatText)
-	EndIf
-EndFunc
-
-Func _RunFfmpegConcat($sFfmpeg, $sWavDir, $sOutMp3, $sConcatText)
-	Local $sListFile = $sWavDir & "\_concat.txt"
-	_WriteUtf8NoBom($sListFile, $sConcatText)
-
-	Local $sCmd = '"' & $sFfmpeg & '" -y -f concat -safe 0 -i "' & $sListFile & '" -c:a libmp3lame -q:a 2 "' & $sOutMp3 & '"'
-	_Log("Сборка MP3: " & StringRegExpReplace($sOutMp3, "^.*\\", "") & " ...")
-	Local $iRet = RunWait($sCmd, $g_sBinDir, @SW_HIDE)
-	FileDelete($sListFile)
-
-	If $iRet = 0 And FileExists($sOutMp3) Then
-		_Log("Готов MP3: " & $sOutMp3)
-	Else
-		_Log("ОШИБКА ffmpeg при сборке " & $sOutMp3 & " (код " & $iRet & ")")
-	EndIf
-EndFunc
 
 ; =========================================================
 ; ВСТРОЕННЫЙ ЛОКАЛЬНЫЙ QC-МОДУЛЬ (WHISPER CPU + FFMPEG)
 ; =========================================================
 
-Func _RunQcOnlyPipeline()
-	Local $sProjDir = _ResolveCurrentProjectDir()
-	If $sProjDir = "" Then
-		MsgBox(48, "Проверка QC", "Сначала загрузите проект через «Проекты...» или выберите книгу.", 0, $hGUI)
-		Return
-	EndIf
-
-	$g_bStopRequested = False
-	_SetActionButtonsState(True)
-	GUICtrlSetData($idProgress, 0)
-	GUICtrlSetData($idLblStatus, "Запуск проверки QC (Whisper CPU)...")
-
-	Local $bOk = _RunQcCore($sProjDir)
-
-	If $g_bStopRequested Then
-		_FinishPipeline("Проверка QC остановлена пользователем.")
-	ElseIf $bOk Then
-		GUICtrlSetData($idProgress, 100)
-		_FinishPipeline("Проверка QC завершена! Нажмите «Отчет QC...» для разбора.")
-	Else
-		_FinishPipeline("Проверка QC завершилась с ошибкой.")
-	EndIf
-EndFunc
-
-Func _RunQcCore($sProjDir)
-	If Not FileExists($g_sWhisperExe) Then
-		_Log("ОШИБКА (QC): не найден " & $g_sWhisperExe)
-		MsgBox(16, "Проверка QC", "Не найден CPU-бинарник Whisper:" & @CRLF & $g_sWhisperExe, 0, $hGUI)
-		Return False
-	EndIf
-	If Not FileExists($g_sWhisperModel) Then
-		_Log("ОШИБКА (QC): не найдена модель " & $g_sWhisperModel)
-		MsgBox(16, "Проверка QC", "Не найдена модель Whisper:" & @CRLF & $g_sWhisperModel, 0, $hGUI)
-		Return False
-	EndIf
-
-	Local $sWavDir    = $sProjDir & "\wav"
-	Local $sTaggedDir = $sProjDir & "\tagged"
-	Local $sChunksDir = $sProjDir & "\chunks"
-	Local $aWavs = _FileListToArray($sWavDir, "*.wav", $FLTA_FILES)
-	If @error Or Not IsArray($aWavs) Or $aWavs[0] = 0 Then
-		_Log("ОШИБКА (QC): в папке проекта нет готовых WAV (" & $sWavDir & ")")
-		MsgBox(48, "Проверка QC", "В проекте нет готовых WAV-файлов для проверки.", 0, $hGUI)
-		Return False
-	EndIf
-	_ArraySort($aWavs, 0, 1)
-
-	; Собираем 3-граммы и 4-граммы из всех референсов voices\*.txt для детектора ref_leak
-	Local $aRef3Grams[0], $aRef4Grams[0]
-	_QcLoadVoiceRefNgrams($aRef3Grams, $aRef4Grams)
-	_Log("QC: загружено " & UBound($aRef3Grams) & " 3-грамм и " & UBound($aRef4Grams) & " 4-грамм из voices\*.txt")
-
-	Local $sTmpDir = $sProjDir & "\_qc_tmp"
-	If FileExists($sTmpDir) Then DirRemove($sTmpDir, 1)
-	DirCreate($sTmpDir)
-
-	Local $sCsvFile   = $sProjDir & "\qc_report.csv"
-	Local $sSuspFile  = $sProjDir & "\qc_suspects.txt"
-	Local $sCacheFile = $sProjDir & "\qc_cache.csv"
-	Local $sCsvOut    = "File,Score,Status,Reasons,Duration,CPS,Source,RefText,WhisperText" & @CRLF
-	Local $sSuspOut   = ""
-
-	; Загружаем кэш QC (имя WAV + размер файла + эталонный текст)
-	Local $oQcCache = ObjCreate("Scripting.Dictionary")
-	Local $bUseCache = IsObj($oQcCache)
-	If $bUseCache And FileExists($sCacheFile) Then
-		Local $sCacheRaw = _ReadTextAutoEncoding($sCacheFile)
-		$sCacheRaw = StringReplace($sCacheRaw, @CRLF, @LF)
-		$sCacheRaw = StringReplace($sCacheRaw, @CR, @LF)
-		Local $aCacheLines = StringSplit($sCacheRaw, @LF, 2)
-		For $c = 1 To UBound($aCacheLines) - 1
-			Local $sCL = StringStripWS($aCacheLines[$c], 3)
-			If $sCL = "" Then ContinueLoop
-			Local $aCC = _ParseCsvLine($sCL)
-			If UBound($aCC) >= 10 Then
-				$oQcCache.Item(StringLower($aCC[0])) = $sCL
-			EndIf
-		Next
-		If $oQcCache.Count > 0 Then
-			_Log("QC: загружен кэш qc_cache.csv (записей: " & $oQcCache.Count & ").")
-		EndIf
-	EndIf
-
-	Local $iTotal = $aWavs[0]
-	Local $iBadCnt = 0, $iRevCnt = 0, $iOkCnt = 0
-	Local $iCachedCnt = 0, $iCheckedNew = 0
-
-	_PreventSleep(True)
-	_Log("QC: старт проверки " & $iTotal & " WAV-файлов (CPU, потоков: " & $g_iWhisperThreads & ")...")
-	Local $hQcTimer = TimerInit()
-	_UpdateProgressTimer($hQcTimer, 0, $iTotal)
-
-	For $i = 1 To $iTotal
-		If $g_bStopRequested Then ExitLoop
-
-		Local $sWavName = $aWavs[$i]
-		Local $sBase    = StringRegExpReplace($sWavName, "\.wav$", "")
-		Local $sWavPath = $sWavDir & "\" & $sWavName
-		Local $iWavSize = FileGetSize($sWavPath)
-
-		Local $iPct = Round((($i - 1) / $iTotal) * 100)
-		GUICtrlSetData($idProgress, $iPct)
-		GUICtrlSetData($idLblStatus, "QC (" & $i & "/" & $iTotal & "): " & $sWavName)
-		_UpdateProgressTimer($hQcTimer, $iCheckedNew, $iTotal - $iCachedCnt)
-
-		; 1. Эталонный текст: приоритетно tagged\, иначе chunks\ (+30% допуск)
-		Local $sRefSource = "tagged"
-		Local $bFallback  = False
-		Local $sRefRaw    = ""
-		If FileExists($sTaggedDir & "\" & $sBase & ".txt") Then
-			$sRefRaw = _ReadTextAutoEncoding($sTaggedDir & "\" & $sBase & ".txt")
-		ElseIf FileExists($sChunksDir & "\" & $sBase & ".txt") Then
-			$sRefRaw = _ReadTextAutoEncoding($sChunksDir & "\" & $sBase & ".txt")
-			$sRefSource = "chunks"
-			$bFallback = True
-		Else
-			$sRefSource = "none"
-		EndIf
-
-		Local $sRefNorm  = _QcNormalizeText($sRefRaw, True)
-		Local $iRefChars = StringLen(StringReplace($sRefNorm, " ", ""))
-
-		; Проверяем кэш по имени WAV, размеру файла, источнику и эталонному тексту
-		Local $sCacheKey = StringLower($sWavName)
-		If $bUseCache And $oQcCache.Exists($sCacheKey) Then
-			Local $aHit = _ParseCsvLine($oQcCache.Item($sCacheKey))
-			If UBound($aHit) >= 10 And $aHit[1] = String($iWavSize) And $aHit[7] = $sRefSource And $aHit[8] = $sRefNorm Then
-				Local $iCScore  = Int(Number($aHit[2]))
-				Local $sCStatus = $aHit[3]
-				Local $sCReason = $aHit[4]
-				Local $sCDur    = $aHit[5]
-				Local $sCCps    = $aHit[6]
-				Local $sCWhisp  = $aHit[9]
-
-				If $sCStatus = "BAD" Then
-					$iBadCnt += 1
-				ElseIf $sCStatus = "REVIEW" Then
-					$iRevCnt += 1
-				Else
-					$iOkCnt += 1
-				EndIf
-				$iCachedCnt += 1
-
-				$sCsvOut &= _CsvEscape($sWavName) & "," & $iCScore & "," & $sCStatus & "," & _CsvEscape($sCReason) & "," & _
-						$sCDur & "," & $sCCps & "," & $sRefSource & "," & _
-						_CsvEscape($sRefNorm) & "," & _CsvEscape($sCWhisp) & @CRLF
-
-				If $iCScore >= 50 Then
-					$sSuspOut &= $sWavName & " | score=" & $iCScore & " | " & $sCStatus & " | " & $sCReason & " | dur=" & StringFormat("%.1fs", Number($sCDur)) & " | cps=" & $sCCps & @CRLF
-					$sSuspOut &= "  REF: " & $sRefNorm & @CRLF
-					$sSuspOut &= "  ASR: " & $sCWhisp & @CRLF & @CRLF
-				EndIf
-				ContinueLoop
-			EndIf
-		EndIf
-
-		; 2. Уровень 0: аудио-метрики (длительность, громкость, тишина, клиппинг, CPS)
-		Local $fDur = 0.0, $fMeanDb = -20.0, $fMaxDb = -3.0, $fMaxSil = 0.0, $fSilTotal = 0.0
-		_QcAnalyzeAudio($sWavPath, $fDur, $fMeanDb, $fMaxDb, $fMaxSil, $fSilTotal)
-
-		Local $fCps = ($fDur > 0.1) ? ($iRefChars / $fDur) : 0.0
-		Local $iScore0 = 0
-		Local $sReasons = ""
-
-		If $fDur < 0.35 Or $fMeanDb <= -45.0 Then
-			$iScore0 += 30
-			$sReasons = _QcAddReason($sReasons, "empty_audio")
-		Else
-			If $fMaxDb >= -0.1 Then
-				$iScore0 += 10
-				$sReasons = _QcAddReason($sReasons, "clip")
-			EndIf
-			If $fMaxSil >= 2.5 Or ($fDur > 3.0 And ($fSilTotal / $fDur) > 0.45) Then
-				$iScore0 += 15
-				$sReasons = _QcAddReason($sReasons, "silence")
-			EndIf
-			If $iRefChars >= 25 And $sRefSource <> "none" Then
-				Local $fCpsHi = $bFallback ? 33.8 : 26.0
-				Local $fCpsLo = $bFallback ? 3.5 : 5.0
-				If $fCps > $fCpsHi Or $fCps < $fCpsLo Then
-					$iScore0 += 15
-					$sReasons = _QcAddReason($sReasons, "cps")
-				EndIf
-			EndIf
-		EndIf
-		If $iScore0 > 30 Then $iScore0 = 30
-
-		; 3. Уровень 1: распознавание Whisper CPU
-		Local $sWhispRaw = _QcRunWhisper($sWavPath, $sTmpDir & "\" & $sBase)
-		If $g_bStopRequested Then ExitLoop
-
-		Local $sWhispNorm = _QcNormalizeText($sWhispRaw, False)
-		Local $iScore1 = 0
-
-		; 3a. Главный триггер: утечка текста референса голоса (ref_leak)
-		Local $sLeakPhrase = _QcCheckRefLeak($sWhispNorm, $sRefNorm, $aRef3Grams, $aRef4Grams)
-		If $sLeakPhrase <> "" Then
-			Local $iLeakWords = UBound(StringSplit($sLeakPhrase, " ", 2))
-			$iScore1 += ($iLeakWords >= 4) ? 55 : 45
-			$sReasons = _QcAddReason($sReasons, "ref_leak")
-		EndIf
-
-		; 3b. Сверка с эталоном (с поправкой на короткие реплики и +30% для chunks\)
-		If $sRefNorm <> "" Then
-			Local $iMisPts = _QcCalcMismatchScore($sRefNorm, $sWhispNorm, $bFallback)
-			If $iMisPts > 0 Then
-				$iScore1 += $iMisPts
-				$sReasons = _QcAddReason($sReasons, "mismatch")
-			EndIf
-		EndIf
-
-		; 3c. Галлюцинации Whisper
-		If _QcCheckHallucination($sRefNorm, $sWhispNorm) Then
-			$iScore1 += 25
-			$sReasons = _QcAddReason($sReasons, "hallucination")
-		EndIf
-
-		; 3d. Детектор зацикливания целых фраз/реплик (повтор 4+ слов подряд)
-		Local $sLoopPhrase = _QcCheckRepetitionLoop($sRefNorm, $sWhispNorm)
-		If $sLoopPhrase <> "" Then
-			$iScore1 += 50
-			$sReasons = _QcAddReason($sReasons, "repeat_loop")
-			_Log("QC [repeat_loop] " & $sWavName & ': повтор фразы "' & $sLoopPhrase & '"')
-		EndIf
-
-		If $iScore1 > 70 Then $iScore1 = 70
-		Local $iTotalScore = $iScore0 + $iScore1
-		If $iTotalScore > 100 Then $iTotalScore = 100
-
-		Local $sStatus = "OK"
-		If $iTotalScore >= 80 Then
-			$sStatus = "BAD"
-			$iBadCnt += 1
-		ElseIf $iTotalScore >= 50 Then
-			$sStatus = "REVIEW"
-			$iRevCnt += 1
-		Else
-			$iOkCnt += 1
-		EndIf
-
-		If $sReasons = "" Then $sReasons = "-"
-		Local $sDurFmt = StringFormat("%.2f", $fDur)
-		Local $sCpsFmt = StringFormat("%.1f", $fCps)
-
-		$sCsvOut &= _CsvEscape($sWavName) & "," & $iTotalScore & "," & $sStatus & "," & _CsvEscape($sReasons) & "," & _
-				$sDurFmt & "," & $sCpsFmt & "," & $sRefSource & "," & _
-				_CsvEscape($sRefNorm) & "," & _CsvEscape($sWhispNorm) & @CRLF
-
-		If $bUseCache Then
-			$oQcCache.Item($sCacheKey) = _CsvEscape($sWavName) & "," & $iWavSize & "," & $iTotalScore & "," & $sStatus & "," & _CsvEscape($sReasons) & "," & _
-					$sDurFmt & "," & $sCpsFmt & "," & $sRefSource & "," & _CsvEscape($sRefNorm) & "," & _CsvEscape($sWhispNorm)
-		EndIf
-		$iCheckedNew += 1
-
-		If $iTotalScore >= 50 Then
-			$sSuspOut &= $sWavName & " | score=" & $iTotalScore & " | " & $sStatus & " | " & $sReasons & " | dur=" & StringFormat("%.1fs", $fDur) & " | cps=" & $sCpsFmt & @CRLF
-			$sSuspOut &= "  REF: " & $sRefNorm & @CRLF
-			$sSuspOut &= "  ASR: " & $sWhispNorm & @CRLF & @CRLF
-			_Log("QC [" & $sStatus & " " & $iTotalScore & "] " & $sWavName & " (" & $sReasons & ")")
-		EndIf
-	Next
-
-	_PreventSleep(False)
-	DirRemove($sTmpDir, 1)
-
-	; Сохраняем кэш QC (в том числе при досрочной остановке, чтобы не терять прогресс)
-	If $bUseCache And $iCheckedNew > 0 Then
-		Local $sCacheOut = "File,Size,Score,Status,Reasons,Duration,CPS,Source,RefText,WhisperText" & @CRLF
-		Local $aKeys = $oQcCache.Keys()
-		For $k = 0 To UBound($aKeys) - 1
-			$sCacheOut &= $oQcCache.Item($aKeys[$k]) & @CRLF
-		Next
-		_WriteUtf8Bom($sCacheFile, $sCacheOut)
-	EndIf
-
-	If Not $g_bStopRequested Then
-		_WriteUtf8Bom($sCsvFile, $sCsvOut)
-		_WriteUtf8NoBom($sSuspFile, ($sSuspOut <> "") ? $sSuspOut : "Подозрительных файлов (score >= 50) не обнаружено.")
-		_Log("QC итог: всего " & $iTotal & " (из кэша: " & $iCachedCnt & ", проверено заново: " & $iCheckedNew & ") | OK: " & $iOkCnt & " | REVIEW (50+): " & $iRevCnt & " | BAD (80+): " & $iBadCnt)
-		_Log("QC отчеты сохранены: qc_report.csv и qc_suspects.txt")
-	EndIf
-
-	Return (Not $g_bStopRequested)
-EndFunc
-
-Func _QcAddReason($sList, $sReason)
-	If $sList = "" Then Return $sReason
-	If StringInStr("|" & StringReplace($sList, ";", "|") & "|", "|" & $sReason & "|") > 0 Then Return $sList
-	Return $sList & ";" & $sReason
-EndFunc
-
-Func _QcNormalizeText($sText, $bStripTags = True)
-	If $sText = "" Then Return ""
-	If $bStripTags Then
-		$sText = StringReplace($sText, "[[SEC_TITLE]]", " ")
-		$sText = StringRegExpReplace($sText, "~?\[[^\]]*\]", " ")
-		$sText = StringRegExpReplace($sText, "<[^>]*>", " ")
-	EndIf
-	$sText = StringLower($sText)
-	$sText = StringReplace($sText, "ё", "е")
-	$sText = StringRegExpReplace($sText, "[^a-zа-я0-9]+", " ")
-	Return StringStripWS(StringRegExpReplace($sText, "\s+", " "), 3)
-EndFunc
-
-Func _QcLoadVoiceRefNgrams(ByRef $a3Grams, ByRef $a4Grams)
-	Dim $a3Grams[0]
-	Dim $a4Grams[0]
-	Local $aTxts = _FileListToArray($g_sVoicesDir, "*.txt", $FLTA_FILES)
-	If @error Or Not IsArray($aTxts) Then Return
-
-	For $i = 1 To $aTxts[0]
-		Local $sRaw = _ReadTextAutoEncoding($g_sVoicesDir & "\" & $aTxts[$i])
-		Local $sNorm = _QcNormalizeText($sRaw, True)
-		If $sNorm = "" Then ContinueLoop
-
-		Local $aW = StringSplit($sNorm, " ", 2)
-		Local $iN = UBound($aW)
-		For $k = 0 To $iN - 3
-			Local $s3 = $aW[$k] & " " & $aW[$k + 1] & " " & $aW[$k + 2]
-			If StringLen($s3) >= 10 Then _AddUniqueToken($a3Grams, $s3)
-			If $k <= $iN - 4 Then
-				Local $s4 = $s3 & " " & $aW[$k + 3]
-				If StringLen($s4) >= 14 Then _AddUniqueToken($a4Grams, $s4)
-			EndIf
-		Next
-	Next
-EndFunc
-
-Func _QcCheckRefLeak($sWhispNorm, $sRefNorm, ByRef $a3Grams, ByRef $a4Grams)
-	If $sWhispNorm = "" Then Return ""
-	Local $sPadW = " " & $sWhispNorm & " "
-	Local $sPadR = " " & $sRefNorm & " "
-
-	; Сначала проверяем 4-граммы (самый надежный маркер)
-	For $i = 0 To UBound($a4Grams) - 1
-		Local $sG4 = " " & $a4Grams[$i] & " "
-		If StringInStr($sPadW, $sG4) > 0 And StringInStr($sPadR, $sG4) = 0 Then
-			Return $a4Grams[$i]
-		EndIf
-	Next
-
-	; Затем 3-граммы
-	For $i = 0 To UBound($a3Grams) - 1
-		Local $sG3 = " " & $a3Grams[$i] & " "
-		If StringInStr($sPadW, $sG3) > 0 And StringInStr($sPadR, $sG3) = 0 Then
-			Return $a3Grams[$i]
-		EndIf
-	Next
-
-	Return ""
-EndFunc
-
-Func _QcCalcMismatchScore($sRefNorm, $sWhispNorm, $bFallback = False)
-	Local $aRef = StringSplit($sRefNorm, " ", 2)
-	Local $iRefN = UBound($aRef)
-	If $iRefN = 0 Then Return 0
-
-	If $sWhispNorm = "" Then Return 40
-
-	Local $aHyp = StringSplit($sWhispNorm, " ", 2)
-	Local $iHypN = UBound($aHyp)
-
-	; Считаем совпадения слов (с мягким сравнением основы для длинных русских слов)
-	Local $aHypUsed[$iHypN]
-	For $h = 0 To $iHypN - 1
-		$aHypUsed[$h] = False
-	Next
-
-	Local $iMatched = 0
-	For $r = 0 To $iRefN - 1
-		Local $sRW = $aRef[$r]
-		Local $iRLen = StringLen($sRW)
-		Local $sRStem = ($iRLen >= 5) ? StringLeft($sRW, $iRLen - 2) : $sRW
-
-		For $h = 0 To $iHypN - 1
-			If $aHypUsed[$h] Then ContinueLoop
-			Local $sHW = $aHyp[$h]
-			If $sRW = $sHW Or ($iRLen >= 5 And StringLen($sHW) >= 4 And StringLeft($sHW, StringLen($sRStem)) = $sRStem) Then
-				$aHypUsed[$h] = True
-				$iMatched += 1
-				ExitLoop
-			EndIf
-		Next
-	Next
-
-	Local $fRecall = $iMatched / $iRefN
-	Local $fPrec = ($iHypN > 0) ? ($iMatched / $iHypN) : 0.0
-	Local $fF1 = (($fRecall + $fPrec) > 0) ? (2.0 * $fRecall * $fPrec / ($fRecall + $fPrec)) : 0.0
-	Local $fErr = 1.0 - $fF1
-
-	; Поправка +30% допуска при сверке по chunks\ вместо tagged\
-	If $bFallback Then $fErr = $fErr * 0.70
-
-	; Поправка на короткие реплики (до 6 слов)
-	Local $fThresh = ($iRefN <= 6) ? 0.55 : 0.32
-	If $fErr <= $fThresh Then Return 0
-
-	Local $iPts = Round((($fErr - $fThresh) / (1.0 - $fThresh)) * 40)
-	If $iPts < 10 Then $iPts = 10
-	If $iPts > 40 Then $iPts = 40
-	Return $iPts
-EndFunc
-
-Func _QcCheckHallucination($sRefNorm, $sWhispNorm)
-	If $sWhispNorm = "" Then Return False
-
-	; 1. Классические фразы-галлюцинации Whisper (если их нет в эталоне)
-	Local $aBadPhrases = ["субтитры сделал", "редактор субтитров", "подписывайтесь на канал", "продолжение следует", "dima torzok", "субтитры создавал"]
-	For $p = 0 To UBound($aBadPhrases) - 1
-		If StringInStr($sWhispNorm, $aBadPhrases[$p]) > 0 And StringInStr($sRefNorm, $aBadPhrases[$p]) = 0 Then
-			Return True
-		EndIf
-	Next
-
-	; 2. Зацикливание одного слова 4+ раза подряд (при отсутствии такого же в эталоне)
-	Local $aRep = StringRegExp($sWhispNorm, "\b([а-яa-z0-9]{2,})(?:\s+\1){3,}\b", 1)
-	If IsArray($aRep) And Not StringRegExp($sRefNorm, "\b" & $aRep[0] & "(?:\s+" & $aRep[0] & "){3,}\b") Then
-		Return True
-	EndIf
-
-	; 3. Сильный перебор по длине (Whisper наговорил заметно больше эталона)
-	If $sRefNorm <> "" Then
-		Local $iRefW = UBound(StringSplit($sRefNorm, " ", 2))
-		Local $iHypW = UBound(StringSplit($sWhispNorm, " ", 2))
-		If $iRefW >= 5 And $iHypW > ($iRefW * 1.7 + 8) Then Return True
-	EndIf
-
-	Return False
-EndFunc
-
-Func _QcAnalyzeAudio($sWavPath, ByRef $fDur, ByRef $fMeanDb, ByRef $fMaxDb, ByRef $fMaxSil, ByRef $fSilTotal)
-	$fDur = 0.0
-	$fMeanDb = -20.0
-	$fMaxDb = -3.0
-	$fMaxSil = 0.0
-	$fSilTotal = 0.0
-
-	Local $sFfmpeg = $g_sBinDir & "\ffmpeg.exe"
-	If Not FileExists($sFfmpeg) Then
-		; Грубая оценка длительности для 44100 Hz 16-bit mono
-		$fDur = FileGetSize($sWavPath) / 88200.0
-		Return
-	EndIf
-
-	Local $sCmd = '"' & $sFfmpeg & '" -hide_banner -i "' & $sWavPath & '" -af "volumedetect,silencedetect=n=-45dB:d=1.2" -f null -'
-	Local $iPid = Run($sCmd, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
-	If $iPid = 0 Then Return
-
-	Local $sOut = ""
-	Local $hT = TimerInit()
-	While ProcessExists($iPid)
-		$sOut &= StdoutRead($iPid)
-		If TimerDiff($hT) > 15000 Then
-			ProcessClose($iPid)
-			ExitLoop
-		EndIf
-		Sleep(10)
-	WEnd
-	$sOut &= StdoutRead($iPid)
-
-	Local $aDur = StringRegExp($sOut, "Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", 1)
-	If IsArray($aDur) Then
-		$fDur = Number($aDur[0]) * 3600 + Number($aDur[1]) * 60 + Number($aDur[2])
-	Else
-		$fDur = FileGetSize($sWavPath) / 88200.0
-	EndIf
-
-	Local $aMean = StringRegExp($sOut, "mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", 1)
-	If IsArray($aMean) Then $fMeanDb = Number($aMean[0])
-
-	Local $aMax = StringRegExp($sOut, "max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", 1)
-	If IsArray($aMax) Then $fMaxDb = Number($aMax[0])
-
-	Local $aSils = StringRegExp($sOut, "silence_duration:\s*(\d+(?:\.\d+)?)", 3)
-	If IsArray($aSils) Then
-		For $s = 0 To UBound($aSils) - 1
-			Local $fV = Number($aSils[$s])
-			$fSilTotal += $fV
-			If $fV > $fMaxSil Then $fMaxSil = $fV
-		Next
-	EndIf
-EndFunc
-
-Func _QcRunWhisper($sWavPath, $sOutPrefix)
-	Local $sOutTxt = $sOutPrefix & ".txt"
-	If FileExists($sOutTxt) Then FileDelete($sOutTxt)
-
-	Local $sCmd = '"' & $g_sWhisperExe & '" -m "' & $g_sWhisperModel & '" -f "' & $sWavPath & '" -nf -l ru -t ' & $g_iWhisperThreads & ' -nt -np -otxt -of "' & $sOutPrefix & '"'
-	$g_iRunningPid = Run($sCmd, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
-	If $g_iRunningPid = 0 Then
-		_Log("ОШИБКА (QC): не удалось запустить whisper-cli.exe")
-		Return ""
-	EndIf
-
-	Local $hT = TimerInit()
-	While ProcessExists($g_iRunningPid)
-		Switch GUIGetMsg()
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				_PreventSleep(False)
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				_SaveSettings()
-				Exit
-			Case $idBtnStop
-				$g_bStopRequested = True
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				ExitLoop
-		EndSwitch
-
-		If TimerDiff($hT) > 120000 Then
-			RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-			_Log("ВНИМАНИЕ (QC): таймаут whisper-cli на файле " & StringRegExpReplace($sWavPath, "^.*\\", ""))
-			ExitLoop
-		EndIf
-		Sleep(20)
-	WEnd
-	$g_iRunningPid = 0
-
-	If $g_bStopRequested Or Not FileExists($sOutTxt) Then Return ""
-
-	Local $sText = StringStripWS(_ReadTextAutoEncoding($sOutTxt), 3)
-	FileDelete($sOutTxt)
-	Return $sText
-EndFunc
-
-Func _CsvEscape($sVal)
-	$sVal = StringReplace($sVal, @CRLF, " ")
-	$sVal = StringReplace($sVal, @CR, " ")
-	$sVal = StringReplace($sVal, @LF, " ")
-	$sVal = StringReplace($sVal, '"', '""')
-	Return '"' & $sVal & '"'
-EndFunc
-
-Func _ParseCsvLine($sLine)
-	Local $aCols[0]
-	Local $iLen = StringLen($sLine)
-	Local $iPos = 1
-	Local $bInQ = False
-	Local $sCur = ""
-
-	While $iPos <= $iLen
-		Local $c = StringMid($sLine, $iPos, 1)
-		If $bInQ Then
-			If $c = '"' Then
-				If $iPos < $iLen And StringMid($sLine, $iPos + 1, 1) = '"' Then
-					$sCur &= '"'
-					$iPos += 1
-				Else
-					$bInQ = False
-				EndIf
-			Else
-				$sCur &= $c
-			EndIf
-		Else
-			If $c = '"' Then
-				$bInQ = True
-			ElseIf $c = ',' Then
-				_ArrayAdd($aCols, $sCur, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
-				$sCur = ""
-			Else
-				$sCur &= $c
-			EndIf
-		EndIf
-		$iPos += 1
-	WEnd
-	_ArrayAdd($aCols, $sCur, 0, "|", @CRLF, $ARRAYFILL_FORCE_SINGLEITEM)
-	Return $aCols
-EndFunc
 
 ; =========================================================
 ; ОКНО РАЗБОРА ОТЧЕТА QC (ПРОСЛУШИВАНИЕ И УДАЛЕНИЕ БРАКА)
 ; =========================================================
 
-Func _OpenQcReportDialog()
-	Local $sProjDir = _ResolveCurrentProjectDir()
-	If $sProjDir = "" Then
-		MsgBox(48, "Отчет QC", "Сначала загрузите проект через «Проекты...» или выберите книгу.", 0, $hGUI)
-		Return
-	EndIf
-
-	Local $sCsvFile = $sProjDir & "\qc_report.csv"
-	If Not FileExists($sCsvFile) Then
-		MsgBox(48, "Отчет QC", "Отчет qc_report.csv не найден в проекте." & @CRLF & "Сначала запустите «ПРОВЕРКА QC».", 0, $hGUI)
-		Return
-	EndIf
-
-	; Загружаем строки CSV в массив [i][0..8]
-	Local $sRawCsv = _ReadTextAutoEncoding($sCsvFile)
-	Local $aLines = StringSplit(StringReplace($sRawCsv, @CR, ""), @LF, 2)
-	Local $aRows[0][9]
-	Local $iBadAll = 0, $iRevAll = 0, $iOkAll = 0
-
-	For $i = 1 To UBound($aLines) - 1
-		Local $sL = StringStripWS($aLines[$i], 3)
-		If $sL = "" Then ContinueLoop
-		Local $aC = _ParseCsvLine($sL)
-		If UBound($aC) < 9 Then ContinueLoop
-
-		Local $iIdx = UBound($aRows)
-		ReDim $aRows[$iIdx + 1][9]
-		For $c = 0 To 8
-			$aRows[$iIdx][$c] = $aC[$c]
-		Next
-
-		If $aC[2] = "BAD" Then
-			$iBadAll += 1
-		ElseIf $aC[2] = "REVIEW" Then
-			$iRevAll += 1
-		Else
-			$iOkAll += 1
-		EndIf
-	Next
-
-	Local $sWavDir = $sProjDir & "\wav"
-
-	GUISetState(@SW_DISABLE, $hGUI)
-	Local $hDlg = GUICreate("Разбор отчета QC - " & StringRegExpReplace($sProjDir, "^.*\\", ""), 860, 540, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
-	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
-	GUISetFont(9, 400, 0, "Segoe UI")
-
-	Local $idChkOnlySusp = GUICtrlCreateCheckbox("Только подозрительные (score 50+)", 12, 10, 240, 20)
-	GUICtrlSetState($idChkOnlySusp, $GUI_CHECKED)
-	Local $idLblQcSum = GUICtrlCreateLabel("Всего: " & UBound($aRows) & "  |  BAD (80+): " & $iBadAll & "  |  REVIEW (50+): " & $iRevAll & "  |  OK: " & $iOkAll, 268, 12, 580, 18)
-	GUICtrlSetFont($idLblQcSum, 9, 600, 0, "Segoe UI")
-
-	Local $idLV = GUICtrlCreateListView("Файл|Балл|Статус|Причины|Эталон / Whisper", 12, 36, 836, 256, _
-			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS))
-	_GUICtrlListView_SetExtendedListViewStyle($idLV, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES))
-	_GUICtrlListView_SetColumnWidth($idLV, 0, 95)
-	_GUICtrlListView_SetColumnWidth($idLV, 1, 48)
-	_GUICtrlListView_SetColumnWidth($idLV, 2, 72)
-	_GUICtrlListView_SetColumnWidth($idLV, 3, 165)
-	_GUICtrlListView_SetColumnWidth($idLV, 4, 434)
-
-	GUICtrlCreateLabel("Эталон (очищенный):", 12, 300, 412, 18)
-	Local $idEditRef = GUICtrlCreateEdit("", 12, 320, 412, 164, BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
-	GUICtrlSetFont($idEditRef, 9, 400, 0, "Segoe UI")
-
-	GUICtrlCreateLabel("Распознано Whisper:", 436, 300, 412, 18)
-	Local $idEditAsr = GUICtrlCreateEdit("", 436, 320, 412, 164, BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
-	GUICtrlSetFont($idEditAsr, 9, 400, 0, "Segoe UI")
-
-	Local $idBtnPlay    = GUICtrlCreateButton("Прослушать", 12, 496, 120, 32)
-	Local $idBtnDelOne  = GUICtrlCreateButton("Удалить WAV", 140, 496, 120, 32)
-	Local $idBtnDelBad  = GUICtrlCreateButton("Удалить все BAD (80+)", 268, 496, 170, 32)
-	Local $idBtnOpenCsv = GUICtrlCreateButton("Открыть CSV", 446, 496, 110, 32)
-	Local $idBtnClose   = GUICtrlCreateButton("Закрыть", 752, 496, 96, 32)
-	GUICtrlSetFont($idBtnPlay, 9, 700, 0, "Segoe UI")
-
-	Local $aMapIdx[0]
-	_QcFillReportList($idLV, $aRows, $sWavDir, True, $aMapIdx)
-
-	Local $iLastSel = -1
-	Local $bPlaying = False
-
-	GUISetState(@SW_SHOW, $hDlg)
-
-	While 1
-		Local $iMsg = GUIGetMsg()
-		Switch $iMsg
-			Case $GUI_EVENT_CLOSE, $idBtnClose
-				SoundPlay("")
-				ExitLoop
-
-			Case $idChkOnlySusp
-				SoundPlay("")
-				$bPlaying = False
-				GUICtrlSetData($idBtnPlay, "Прослушать")
-				Local $bOnly = (BitAND(GUICtrlRead($idChkOnlySusp), $GUI_CHECKED) = $GUI_CHECKED)
-				_QcFillReportList($idLV, $aRows, $sWavDir, $bOnly, $aMapIdx)
-				$iLastSel = -1
-				GUICtrlSetData($idEditRef, "")
-				GUICtrlSetData($idEditAsr, "")
-
-			Case $idBtnPlay
-				Local $iSel = _GUICtrlListView_GetNextItem($idLV)
-				If $bPlaying Then
-					SoundPlay("")
-					$bPlaying = False
-					GUICtrlSetData($idBtnPlay, "Прослушать")
-				ElseIf $iSel >= 0 And $iSel < UBound($aMapIdx) Then
-					Local $iRow = $aMapIdx[$iSel]
-					Local $sWPath = $sWavDir & "\" & $aRows[$iRow][0]
-					If FileExists($sWPath) Then
-						SoundPlay($sWPath, 0)
-						$bPlaying = True
-						GUICtrlSetData($idBtnPlay, "Стоп звук")
-					Else
-						MsgBox(48, "Прослушивание", "Файл уже удален: " & $aRows[$iRow][0], 0, $hDlg)
-					EndIf
-				EndIf
-
-			Case $idBtnDelOne
-				Local $iSel = _GUICtrlListView_GetNextItem($idLV)
-				If $iSel < 0 Or $iSel >= UBound($aMapIdx) Then ContinueLoop
-				Local $iRow = $aMapIdx[$iSel]
-				Local $sWName = $aRows[$iRow][0]
-				Local $sWPath = $sWavDir & "\" & $sWName
-				SoundPlay("")
-				$bPlaying = False
-				GUICtrlSetData($idBtnPlay, "Прослушать")
-				If FileExists($sWPath) Then
-					If FileDelete($sWPath) Then
-						_Log("QC: удален бракованный WAV: " & $sWName)
-						_GUICtrlListView_SetItemText($idLV, $iSel, "УДАЛЕН", 2)
-					Else
-						MsgBox(16, "Удаление", "Не удалось удалить файл: " & $sWName, 0, $hDlg)
-					EndIf
-				EndIf
-
-			Case $idBtnDelBad
-				SoundPlay("")
-				$bPlaying = False
-				GUICtrlSetData($idBtnPlay, "Прослушать")
-				Local $iToDel = 0
-				For $r = 0 To UBound($aRows) - 1
-					If $aRows[$r][2] = "BAD" And FileExists($sWavDir & "\" & $aRows[$r][0]) Then $iToDel += 1
-				Next
-				If $iToDel = 0 Then
-					MsgBox(64, "Удаление BAD", "Нет существующих WAV со статусом BAD (80+).", 0, $hDlg)
-					ContinueLoop
-				EndIf
-				Local $iAsk = MsgBox(36, "Удаление BAD", "Удалить все WAV-файлы со статусом BAD (80+): " & $iToDel & " шт.?" & @CRLF & "При следующем запуске «ОЗВУЧИТЬ» (с пропуском готовых) они перегенерируются.", 0, $hDlg)
-				If $iAsk = 6 Then
-					Local $iDeleted = 0
-					For $r = 0 To UBound($aRows) - 1
-						If $aRows[$r][2] = "BAD" Then
-							Local $sP = $sWavDir & "\" & $aRows[$r][0]
-							If FileExists($sP) And FileDelete($sP) Then $iDeleted += 1
-						EndIf
-					Next
-					_Log("QC: массово удалено BAD WAV-файлов: " & $iDeleted)
-					Local $bOnly2 = (BitAND(GUICtrlRead($idChkOnlySusp), $GUI_CHECKED) = $GUI_CHECKED)
-					_QcFillReportList($idLV, $aRows, $sWavDir, $bOnly2, $aMapIdx)
-					$iLastSel = -1
-				EndIf
-
-			Case $idBtnOpenCsv
-				ShellExecute($sCsvFile)
-		EndSwitch
-
-		; Обновление полей сверки при смене выбранной строки
-		Local $iCurSel = _GUICtrlListView_GetNextItem($idLV)
-		If $iCurSel <> $iLastSel Then
-			$iLastSel = $iCurSel
-			If $bPlaying Then
-				SoundPlay("")
-				$bPlaying = False
-				GUICtrlSetData($idBtnPlay, "Прослушать")
-			EndIf
-			If $iCurSel >= 0 And $iCurSel < UBound($aMapIdx) Then
-				Local $iRowIdx = $aMapIdx[$iCurSel]
-				GUICtrlSetData($idEditRef, $aRows[$iRowIdx][7])
-				GUICtrlSetData($idEditAsr, $aRows[$iRowIdx][8])
-			Else
-				GUICtrlSetData($idEditRef, "")
-				GUICtrlSetData($idEditAsr, "")
-			EndIf
-		EndIf
-	WEnd
-
-	SoundPlay("")
-	GUIDelete($hDlg)
-	GUISetState(@SW_ENABLE, $hGUI)
-	WinActivate($hGUI)
-EndFunc
-
-Func _QcFillReportList($idLV, ByRef $aRows, $sWavDir, $bOnlySusp, ByRef $aMapIdx)
-	_GUICtrlListView_DeleteAllItems($idLV)
-	Dim $aMapIdx[0]
-
-	For $i = 0 To UBound($aRows) - 1
-		Local $iScore = Number($aRows[$i][1])
-		If $bOnlySusp And $iScore < 50 Then ContinueLoop
-
-		Local $sStat = $aRows[$i][2]
-		If Not FileExists($sWavDir & "\" & $aRows[$i][0]) Then $sStat = "УДАЛЕН"
-
-		Local $sPreview = StringLeft($aRows[$i][7], 55) & "  //  " & StringLeft($aRows[$i][8], 55)
-		Local $sLine = $aRows[$i][0] & "|" & $aRows[$i][1] & "|" & $sStat & "|" & $aRows[$i][3] & "|" & $sPreview
-		GUICtrlCreateListViewItem($sLine, $idLV)
-		_ArrayAdd($aMapIdx, $i)
-	Next
-EndFunc
-
-Func _PreventSleep($bEnable = True)
-	Local Const $ES_CONTINUOUS      = 0x80000000
-	Local Const $ES_SYSTEM_REQUIRED = 0x00000001
-	Local $iFlags = $bEnable ? BitOR($ES_CONTINUOUS, $ES_SYSTEM_REQUIRED) : $ES_CONTINUOUS
-	DllCall("kernel32.dll", "dword", "SetThreadExecutionState", "dword", $iFlags)
-EndFunc
 
 ; =========================================================
 ; ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ v12 (ТАЙМЕР, ВАЛИДАЦИЯ LLM, QC LOOP)
 ; =========================================================
 
-Func _FormatDuration($iSec)
-	If $iSec < 0 Then $iSec = 0
-	Local $iH = Int($iSec / 3600)
-	Local $iM = Int(Mod($iSec, 3600) / 60)
-	Local $iS = Int(Mod($iSec, 60))
-	If $iH > 0 Then
-		Return StringFormat("%02d:%02d:%02d", $iH, $iM, $iS)
-	Else
-		Return StringFormat("%02d:%02d", $iM, $iS)
-	EndIf
-EndFunc
-
-Func _UpdateProgressTimer($hStartTimer, $iDoneInRun, $iTotalInRun)
-	If $hStartTimer = 0 Then
-		GUICtrlSetData($idLblTimer, "")
-		Return
-	EndIf
-	Local $iElapsed = Int(TimerDiff($hStartTimer) / 1000)
-	If $iDoneInRun > 0 And $iTotalInRun > $iDoneInRun Then
-		Local $iRem = Int(($iElapsed / $iDoneInRun) * ($iTotalInRun - $iDoneInRun))
-		GUICtrlSetData($idLblTimer, "Прошло: " & _FormatDuration($iElapsed) & " | Осталось: ~" & _FormatDuration($iRem))
-	ElseIf $iTotalInRun > 0 And $iDoneInRun >= $iTotalInRun Then
-		GUICtrlSetData($idLblTimer, "Прошло: " & _FormatDuration($iElapsed) & " | Осталось: 00:00")
-	Else
-		GUICtrlSetData($idLblTimer, "Прошло: " & _FormatDuration($iElapsed) & " | Осталось: расчет...")
-	EndIf
-EndFunc
 
 ; Автопочинка очевидного обрыва скобки тега перед русским словом:
 ; например "[warm, expressive storytelling Молодая японка" -> "[warm, expressive storytelling] Молодая японка"
@@ -4571,48 +3077,5 @@ Func _CheckLlmWordFidelity($sOrigText, $sTaggedText, ByRef $sMissingOut)
 	Return $iMissing
 EndFunc
 
-; Детектор зацикливания фраз/реплик в расшифровке Whisper (повтор цепочки из 4+ слов)
-Func _QcCheckRepetitionLoop($sRefNorm, $sWhispNorm)
-	If $sWhispNorm = "" Then Return ""
-	Local $aW = StringSplit($sWhispNorm, " ", 2)
-	Local $iN = UBound($aW)
-	If $iN < 8 Then Return ""
-
-	Local $iWin = 4
-	For $i = 0 To $iN - ($iWin * 2)
-		Local $sPhrase = $aW[$i] & " " & $aW[$i + 1] & " " & $aW[$i + 2] & " " & $aW[$i + 3]
-		If StringLen($sPhrase) < 16 Then ContinueLoop
-
-		; Ищем повтор той же 4-граммы на расстоянии от 4 до 36 слов
-		Local $iMaxJ = $i + 36
-		If $iMaxJ > ($iN - $iWin) Then $iMaxJ = $iN - $iWin
-
-		For $j = $i + $iWin To $iMaxJ
-			If $aW[$j] = $aW[$i] And $aW[$j + 1] = $aW[$i + 1] And $aW[$j + 2] = $aW[$i + 2] And $aW[$j + 3] = $aW[$i + 3] Then
-				; Сверяем, не повторялась ли эта же фраза столько же раз в самом исходнике
-				Local $iHypCnt = 0
-				StringReplace(" " & $sWhispNorm & " ", " " & $sPhrase & " ", " ")
-				$iHypCnt = @extended
-
-				Local $iRefCnt = 0
-				If $sRefNorm <> "" Then
-					StringReplace(" " & $sRefNorm & " ", " " & $sPhrase & " ", " ")
-					$iRefCnt = @extended
-				EndIf
-
-				If $iHypCnt > $iRefCnt Then
-					; Расширяем найденную фразу для наглядного вывода в лог (до 8 слов)
-					Local $iExt = $iWin
-					While ($i + $iExt) < $j And ($j + $iExt) < $iN And $iExt < 8
-						If $aW[$i + $iExt] <> $aW[$j + $iExt] Then ExitLoop
-						$sPhrase &= " " & $aW[$i + $iExt]
-						$iExt += 1
-					WEnd
-					Return $sPhrase
-				EndIf
-			EndIf
-		Next
-	Next
-
-	Return ""
-EndFunc
+; === Подключение библиотеки стабильных модулей ===
+#include "AudiobookCombine_lib.au3"
