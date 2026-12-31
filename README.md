@@ -67,6 +67,7 @@ https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 - **whisper.cpp (`Bin\whisper\whisper-cli.exe` + `ggml-base-q8_0.bin`):** для проверки качества QC на CPU
 - **FFmpeg (`ffmpeg.exe`, `ffprobe.exe`):** [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) или [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)
 - **7-Zip (`7za.exe`):** [7-zip.org](https://www.7-zip.org/download.html) *(7-Zip Extra: standalone console version)*
+- **onnxruntime (`onnx_analyze.exe`):** самопальная сборка для быстрого тегирования субтитров по оригинальному звуку для определения пола и настроения на реплике (работает на CPU)*
 
 ### Модели (`.gguf` в папку `models\` или в любую папку без русских букв в пути)
 - **Fish Audio Drama 3 (GGUF):** [Jmica/Drama-3-GGUF](https://huggingface.co/Jmica/Drama-3-GGUF) *(рекомендуется `drama-3-backbone-8bit-experts-Q4_K_S.gguf`)*
