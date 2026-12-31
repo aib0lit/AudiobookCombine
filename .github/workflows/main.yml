@@ -1,0 +1,41 @@
+name: Build onnx_analyze (Windows x64)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Download ONNX Runtime (win-x64)
+        shell: pwsh
+        run: |
+          $ver = "1.20.1"
+          $url = "https://github.com/microsoft/onnxruntime/releases/download/v$ver/onnxruntime-win-x64-$ver.zip"
+          Invoke-WebRequest -Uri $url -OutFile ort.zip
+          Expand-Archive -Path ort.zip -DestinationPath .
+          Rename-Item "onnxruntime-win-x64-$ver" "ort"
+
+      - name: Compile onnx_analyze.exe
+        shell: cmd
+        run: |
+          cl /O2 /EHsc /std:c++17 /utf-8 /I"ort\include" tools\onnx_analyze.cpp /Fe:onnx_analyze.exe /link /LIBPATH:"ort\lib" onnxruntime.lib
+
+      - name: Pack artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item onnx_analyze.exe dist\
+          Copy-Item ort\lib\onnxruntime.dll dist\
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: onnx_analyze-win-x64
+          path: dist/
