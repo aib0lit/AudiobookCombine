@@ -37,6 +37,10 @@ Global Const $g_sCrispVadModel     = $g_sBinDir & "\CrispASR\ggml-silero-v6.2.0.
 Global Const $g_sWhisperExe        = $g_sBinDir & "\whisper\whisper-cli.exe"
 Global Const $g_sWhisperModel      = $g_sBinDir & "\whisper\ggml\ggml-base-q8_0.bin"
 Global Const $g_iWhisperThreads    = 8
+Global Const $g_sOnnxExe           = $g_sBinDir & "\onnx\onnx_analyze.exe"
+Global Const $g_sOnnxGenderModel   = $g_sBinDir & "\onnx\gender.onnx"
+Global Const $g_sOnnxEmotionModel  = $g_sBinDir & "\onnx\emotion.onnx"
+Global Const $g_iOnnxThreads       = 8
 Global Const $g_sModelsDir         = $g_sBaseDir & "\models"
 Global Const $g_sVoicesDir         = $g_sBaseDir & "\voices"
 Global Const $g_sPromptsDir        = $g_sBaseDir & "\prompts"
@@ -76,8 +80,6 @@ Global $g_sActiveProjDir  = ""
 Global $g_bSkipDone       = True
 Global $g_sDramaModel     = ""
 Global $g_sLlmModel       = ""
-Global $g_sOmniModel      = ""
-Global $g_sOmniMmproj     = ""
 Global $g_sCrispAsrModel  = ""
 Global $g_sSrtAsrLang     = "en"
 
@@ -167,7 +169,7 @@ Global $idBtnSettings = GUICtrlCreateButton("Настройки...", 522, 88, 96
 GUICtrlSetBkColor($idBtnSettings, 0xD4B886)
 GUICtrlSetColor($idBtnSettings, 0x2B2118)
 GUICtrlSetFont($idBtnSettings, 9, 600, 0, "Segoe UI")
-GUICtrlSetTip($idBtnSettings, "Пути к моделям GGUF (Drama 3, LLM, Qwen2.5-Omni и mmproj)")
+GUICtrlSetTip($idBtnSettings, "Пути к моделям GGUF (Drama 3, LLM, CrispASR)")
 
 Global $idBtnProjects = GUICtrlCreateButton("Проекты...", 624, 88, 92, 24)
 GUICtrlSetBkColor($idBtnProjects, 0xD4B886)
@@ -317,7 +319,7 @@ GUICtrlSetTip($idBtnSrt, "Выбрать файл субтитров (.srt) с �
 _MakeLabel("Видео (авто / опц.):", $iLeftX, $iSrtY + 48, 240, 18)
 Global $idInVideo  = GUICtrlCreateInput("", $iLeftX, $iSrtY + 66, 356, 22)
 Global $idBtnVideo = GUICtrlCreateButton("Обзор...", $iLeftX + 362, $iSrtY + 65, 74, 24)
-GUICtrlSetTip($idInVideo, "Видеофайл для анализа пола и эмоций через Qwen2.5-Omni (подхватывается автоматически рядом с .srt)")
+GUICtrlSetTip($idInVideo, "Видеофайл для анализа пола/эмоций (ONNX CPU) и сведения _ru (подхватывается автоматически рядом с .srt)")
 GUICtrlSetTip($idBtnVideo, "Выбрать видеофайл вручную")
 
 ; Правая колонка (x=532..888, 2 ряда)
@@ -512,31 +514,9 @@ WEnd
 ; ОКНО ГЛОБАЛЬНЫХ НАСТРОЕК (ПУТИ К GGUF-МОДЕЛЯМ)
 ; =========================================================
 
-Func _AutoFindOmniMmproj($sOmniFile)
-	Local $sDir = StringRegExpReplace($sOmniFile, "\\[^\\]+$", "")
-	If $sDir = "" Or Not FileExists($sDir) Then Return ""
-	Local $aFiles = _FileListToArray($sDir, "*.gguf", $FLTA_FILES)
-	If @error Or Not IsArray($aFiles) Then Return ""
-
-	; 1. Сначала ищем точный mmproj с omni в имени
-	For $i = 1 To $aFiles[0]
-		Local $sLow = StringLower($aFiles[$i])
-		If StringInStr($sLow, "mmproj") > 0 And StringInStr($sLow, "omni") > 0 Then
-			Return $sDir & "\" & $aFiles[$i]
-		EndIf
-	Next
-	; 2. Иначе любой mmproj в той же папке
-	For $i = 1 To $aFiles[0]
-		If StringInStr(StringLower($aFiles[$i]), "mmproj") > 0 Then
-			Return $sDir & "\" & $aFiles[$i]
-		EndIf
-	Next
-	Return ""
-EndFunc
-
 Func _OpenSettingsDialog()
 	GUISetState(@SW_DISABLE, $hGUI)
-	Local $hDlg = GUICreate("Настройки моделей (GGUF)", 720, 352, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	Local $hDlg = GUICreate("Настройки моделей (GGUF)", 720, 244, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
 	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 	GUISetBkColor($g_iClrSandBg, $hDlg)
 	GUISetFont(9, 400, 0, "Segoe UI")
@@ -560,24 +540,6 @@ Func _OpenSettingsDialog()
 	Local $idBtLlm    = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
 
 	$iY += 54
-	Local $idL3 = GUICtrlCreateLabel("Модель Qwen2.5-Omni (.gguf) - анализ пола и эмоций по аудиодорожке видео:", 14, $iY, 690, 18)
-	GUICtrlSetBkColor($idL3, $GUI_BKCOLOR_TRANSPARENT)
-	GUICtrlSetColor($idL3, $g_iClrSandText)
-	Local $idEdOmni   = GUICtrlCreateInput($g_sOmniModel, 14, $iY + 18, 606, 22)
-	GUICtrlSetBkColor($idEdOmni, $g_iClrSandInput)
-	GUICtrlSetColor($idEdOmni, $g_iClrSandText)
-	Local $idBtOmni   = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
-
-	$iY += 54
-	Local $idL4 = GUICtrlCreateLabel("Проектор mmproj для Qwen2.5-Omni (.gguf) - автоподхват рядом с Omni (можно изменить вручную):", 14, $iY, 690, 18)
-	GUICtrlSetBkColor($idL4, $GUI_BKCOLOR_TRANSPARENT)
-	GUICtrlSetColor($idL4, $g_iClrSandText)
-	Local $idEdMmproj = GUICtrlCreateInput($g_sOmniMmproj, 14, $iY + 18, 606, 22)
-	GUICtrlSetBkColor($idEdMmproj, $g_iClrSandInput)
-	GUICtrlSetColor($idEdMmproj, $g_iClrSandText)
-	Local $idBtMmproj = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
-
-	$iY += 54
 	Local $idL5 = GUICtrlCreateLabel("Модель CrispASR (.gguf) - автономное создание черновика .srt из видео (qwen3-asr):", 14, $iY, 690, 18)
 	GUICtrlSetBkColor($idL5, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idL5, $g_iClrSandText)
@@ -586,11 +548,11 @@ Func _OpenSettingsDialog()
 	GUICtrlSetColor($idEdCrisp, $g_iClrSandText)
 	Local $idBtCrisp  = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
 
-	Local $idBtSave   = GUICtrlCreateButton("Сохранить", 498, 306, 102, 32)
-	Local $idBtCancel = GUICtrlCreateButton("Отмена",    606, 306, 100, 32)
+	Local $idBtSave   = GUICtrlCreateButton("Сохранить", 498, 198, 102, 32)
+	Local $idBtCancel = GUICtrlCreateButton("Отмена",    606, 198, 100, 32)
 
-	Local $aBtns[7] = [$idBtDrama, $idBtLlm, $idBtOmni, $idBtMmproj, $idBtCrisp, $idBtSave, $idBtCancel]
-	For $b = 0 To 6
+	Local $aBtns[5] = [$idBtDrama, $idBtLlm, $idBtCrisp, $idBtSave, $idBtCancel]
+	For $b = 0 To 4
 		GUICtrlSetBkColor($aBtns[$b], $g_iClrSandBtn)
 		GUICtrlSetColor($aBtns[$b], $g_iClrSandText)
 		GUICtrlSetFont($aBtns[$b], 9, 600, 0, "Segoe UI")
@@ -616,22 +578,6 @@ Func _OpenSettingsDialog()
 				Local $sF = FileOpenDialog("Выберите LLM-модель (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
 				If Not @error And $sF <> "" Then GUICtrlSetData($idEdLlm, $sF)
 
-			Case $idBtOmni
-				Local $sCur = StringStripWS(GUICtrlRead($idEdOmni), 3)
-				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
-				Local $sF = FileOpenDialog("Выберите модель Qwen2.5-Omni (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
-				If Not @error And $sF <> "" Then
-					GUICtrlSetData($idEdOmni, $sF)
-					Local $sAutoMm = _AutoFindOmniMmproj($sF)
-					If $sAutoMm <> "" Then GUICtrlSetData($idEdMmproj, $sAutoMm)
-				EndIf
-
-			Case $idBtMmproj
-				Local $sCur = StringStripWS(GUICtrlRead($idEdMmproj), 3)
-				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
-				Local $sF = FileOpenDialog("Выберите проектор mmproj (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
-				If Not @error And $sF <> "" Then GUICtrlSetData($idEdMmproj, $sF)
-
 			Case $idBtCrisp
 				Local $sCur = StringStripWS(GUICtrlRead($idEdCrisp), 3)
 				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
@@ -641,8 +587,6 @@ Func _OpenSettingsDialog()
 			Case $idBtSave
 				$g_sDramaModel    = StringStripWS(GUICtrlRead($idEdDrama), 3)
 				$g_sLlmModel      = StringStripWS(GUICtrlRead($idEdLlm), 3)
-				$g_sOmniModel     = StringStripWS(GUICtrlRead($idEdOmni), 3)
-				$g_sOmniMmproj    = StringStripWS(GUICtrlRead($idEdMmproj), 3)
 				$g_sCrispAsrModel = StringStripWS(GUICtrlRead($idEdCrisp), 3)
 				_SaveSettings()
 				_Log("Настройки моделей сохранены в settings.ini ([Models]).")
@@ -705,7 +649,7 @@ Func _FillProjectsList($idLV, $sOutBase, ByRef $aProjPaths, ByRef $aProjTypes)
 		ElseIf FileExists($sSrtIni) Or (StringLeft(StringLower($aDirs[$i]), 4) = "srt_" And (FileExists($sDir & "\omni_cache.tsv") Or FileExists($sDir & "\wav") Or FileExists($sDir & "\dub_track.wav") Or _CountFiles($sDir, "trans_*.tsv") > 0)) Then
 			Local $sSrtTitle = IniRead($sSrtIni, "SRT", "Title", StringTrimLeft($aDirs[$i], (StringLeft(StringLower($aDirs[$i]), 4) = "srt_") ? 4 : 0))
 			Local $iSrtWav   = _CountFiles($sDir & "\wav", "srt_*.wav")
-			Local $sHasOmni  = FileExists($sDir & "\omni_cache.tsv") ? "Omni" : "-"
+			Local $sHasOmni  = FileExists($sDir & "\omni_cache.tsv") ? "ONNX" : "-"
 			Local $sOutMark  = FileExists($sDir & "\dub_track.wav") ? "WAV" : "-"
 			Local $sRuVid    = IniRead($sSrtIni, "SRT", "MixedVideo", "")
 			If $sRuVid <> "" And FileExists($sRuVid) Then $sOutMark = "_ru"
@@ -732,7 +676,7 @@ Func _OpenProjectsDialog()
 	GUICtrlSetBkColor($idLblOut, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idLblOut, $g_iClrSandText)
 
-	Local $idLV = GUICtrlCreateListView("Проект|Теги / Omni|Озвучка (WAV)|Итог|Диктор / Язык|Папка", 12, 32, 716, 296, _
+	Local $idLV = GUICtrlCreateListView("Проект|Теги / ONNX|Озвучка (WAV)|Итог|Диктор / Язык|Папка", 12, 32, 716, 296, _
 			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS))
 	GUICtrlSetBkColor($idLV, $g_iClrSandInput)
 	GUICtrlSetColor($idLV, $g_iClrSandText)
@@ -1210,13 +1154,6 @@ Func _LoadSettings()
 	If $sLlmModel = "" Then $sLlmModel = IniRead($g_sIniFile, "Engine", "LlmModel", "")
 	If $sLlmModel <> "" Then $g_sLlmModel = _ResolveModelPathFromIni($sLlmModel)
 
-	Local $sOmniModel = IniRead($g_sIniFile, "Models", "Omni", "")
-	If $sOmniModel = "" Then $sOmniModel = IniRead($g_sIniFile, "SRT", "OmniModel", "")
-	If $sOmniModel <> "" Then $g_sOmniModel = _ResolveModelPathFromIni($sOmniModel)
-
-	Local $sOmniMm = IniRead($g_sIniFile, "Models", "OmniMmproj", "")
-	If $sOmniMm = "" Then $sOmniMm = IniRead($g_sIniFile, "SRT", "OmniMmproj", "")
-	If $sOmniMm <> "" Then $g_sOmniMmproj = _ResolveModelPathFromIni($sOmniMm)
 
 	Local $sCrispModel = IniRead($g_sIniFile, "Models", "CrispAsr", "")
 	If $sCrispModel <> "" Then $g_sCrispAsrModel = _ResolveModelPathFromIni($sCrispModel)
@@ -1269,8 +1206,6 @@ Func _SaveSettings()
 	; Все пути к моделям в единой секции [Models]
 	IniWrite($g_sIniFile, "Models", "Drama3",     $g_sDramaModel)
 	IniWrite($g_sIniFile, "Models", "Llm",        $g_sLlmModel)
-	IniWrite($g_sIniFile, "Models", "Omni",       $g_sOmniModel)
-	IniWrite($g_sIniFile, "Models", "OmniMmproj", $g_sOmniMmproj)
 	IniWrite($g_sIniFile, "Models", "CrispAsr",   $g_sCrispAsrModel)
 
 	IniWrite($g_sIniFile, "Engine", "Voice",       GUICtrlRead($idCmbVoiceAuthor))

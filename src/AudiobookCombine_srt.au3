@@ -47,8 +47,39 @@ Func _SrtBrowseVideo()
 	GUICtrlSetData($idInVideo, $sFile)
 	_Log("[SRT] Выбрано видео: " & $sFile)
 
-	Local $sProjDir = _SrtGetProjDir(GUICtrlRead($idInSrt), $sFile)
-	_SrtSaveProjectMeta($sProjDir, GUICtrlRead($idInSrt), "", $sFile, GUICtrlRead($idCmbSrtLang), "", "")
+	Local $sVidDir  = StringRegExpReplace($sFile, "\\[^\\]+$", "")
+	Local $sVidStem = StringRegExpReplace(StringRegExpReplace($sFile, "^.*\\", ""), "\.[^\.]+$", "")
+	Local $sCurSrt  = StringStripWS(GUICtrlRead($idInSrt), 3)
+
+	; Если текущий .srt не относится к новому видео — ищем подходящий рядом или очищаем поле
+	Local $bKeepCur = False
+	If $sCurSrt <> "" And FileExists($sCurSrt) Then
+		Local $sSrtDir  = StringRegExpReplace($sCurSrt, "\\[^\\]+$", "")
+		Local $sSrtStem = StringRegExpReplace(StringRegExpReplace($sCurSrt, "^.*\\", ""), "(?i)\.srt$", "")
+		If StringLower($sSrtDir) = StringLower($sVidDir) And StringLeft(StringLower($sSrtStem), StringLen($sVidStem)) = StringLower($sVidStem) Then
+			$bKeepCur = True
+		EndIf
+	EndIf
+
+	If Not $bKeepCur Then
+		Local $sAutoSrt = ""
+		If FileExists($sVidDir & "\" & $sVidStem & "_ru.srt") Then
+			$sAutoSrt = $sVidDir & "\" & $sVidStem & "_ru.srt"
+		ElseIf FileExists($sVidDir & "\" & $sVidStem & ".srt") Then
+			$sAutoSrt = $sVidDir & "\" & $sVidStem & ".srt"
+		EndIf
+
+		GUICtrlSetData($idInSrt, $sAutoSrt)
+		If $sAutoSrt <> "" Then
+			_Log("[SRT] Автоматически подхвачены субтитры: " & $sAutoSrt)
+		ElseIf $sCurSrt <> "" Then
+			_Log("[SRT] Поле субтитров очищено (для нового видео .srt ещё не найден).")
+		EndIf
+	EndIf
+
+	Local $sSrtNow = StringStripWS(GUICtrlRead($idInSrt), 3)
+	Local $sProjDir = _SrtGetProjDir($sSrtNow, $sFile)
+	_SrtSaveProjectMeta($sProjDir, $sSrtNow, "", $sFile, GUICtrlRead($idCmbSrtLang), "", "")
 	_SaveSettings()
 EndFunc
 
@@ -799,148 +830,6 @@ EndFunc
 ; 3. АНАЛИЗ ПОЛА И ЭМОЦИЙ ЧЕРЕЗ QWEN2.5-OMNI + MMPROJ
 ; =========================================================
 
-Func _SrtBase64EncodeFile($sFilePath)
-	Local $hFile = FileOpen($sFilePath, 16)
-	If $hFile = -1 Then Return ""
-	Local $dBin = FileRead($hFile)
-	FileClose($hFile)
-	Local $iLen = BinaryLen($dBin)
-	If $iLen = 0 Then Return ""
-
-	Local $tBin = DllStructCreate("byte[" & $iLen & "]")
-	DllStructSetData($tBin, 1, $dBin)
-
-	Local $aRes = DllCall("crypt32.dll", "bool", "CryptBinaryToStringW", _
-			"struct*", $tBin, "dword", $iLen, "dword", 0x40000001, "ptr", 0, "dword*", 0)
-	If @error Or Not $aRes[0] Or $aRes[5] <= 0 Then Return ""
-
-	Local $tOut = DllStructCreate("wchar[" & $aRes[5] & "]")
-	$aRes = DllCall("crypt32.dll", "bool", "CryptBinaryToStringW", _
-			"struct*", $tBin, "dword", $iLen, "dword", 0x40000001, "struct*", $tOut, "dword*", $aRes[5])
-	If @error Or Not $aRes[0] Then Return ""
-
-	Return StringRegExpReplace(DllStructGetData($tOut, 1), "[\r\n\s]+", "")
-EndFunc
-
-Func _SrtOmniStart()
-	_LlamaStop(True)
-	If Not _CheckVramBeforeLaunch("Qwen2.5-Omni") Then Return False
-
-	If FileExists($g_sLlamaLogFile) And FileGetSize($g_sLlamaLogFile) > $g_iLlamaLogMaxBytes Then
-		FileDelete($g_sLlamaLogFile)
-	EndIf
-
-	Local $sCmd = '"' & $g_sLlamaExe & '" -m "' & $g_sOmniModel & '" --mmproj "' & $g_sOmniMmproj & '" -c 4096 -ngl 99 -np 1 --port ' & $g_iLlamaPort
-	_Log("[SRT] Запуск Qwen2.5-Omni: " & $sCmd)
-	GUICtrlSetData($idLblStatus, "Загрузка Qwen2.5-Omni + mmproj...")
-
-	Local $hLlamaLog = FileOpen($g_sLlamaLogFile, 1 + 256)
-	If $hLlamaLog <> -1 Then
-		FileWriteLine($hLlamaLog, "=== [" & @YEAR & "-" & @MON & "-" & @MDAY & " " & @HOUR & ":" & @MIN & ":" & @SEC & "] " & $sCmd & " ===")
-		FileClose($hLlamaLog)
-	EndIf
-
-	Local $sRunCmd = @ComSpec & ' /c "' & $sCmd & ' >> "' & $g_sLlamaLogFile & '" 2>&1"'
-	$g_iLlamaPid = Run($sRunCmd, $g_sBinDir, @SW_HIDE)
-	If $g_iLlamaPid = 0 Then
-		_Log("[SRT] ОШИБКА: не удалось запустить llama-server для Qwen2.5-Omni")
-		Return False
-	EndIf
-
-	Local $hTimer = TimerInit()
-	While TimerDiff($hTimer) < 120000
-		Switch GUIGetMsg()
-			Case $idBtnStop
-				$g_bStopRequested = True
-				_LlamaStop()
-				Return False
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				_LlamaStop()
-				_SaveSettings()
-				Exit
-		EndSwitch
-
-		If Not ProcessExists($g_iLlamaPid) Then
-			_Log("[SRT] ОШИБКА: Qwen2.5-Omni завершился при загрузке. Подробности: " & $g_sLlamaLogFile)
-			$g_iLlamaPid = 0
-			Return False
-		EndIf
-
-		If _LlamaCheckHealth() Then
-			_Log("[SRT] Qwen2.5-Omni готов к анализу аудио (порт " & $g_iLlamaPort & ").")
-			Return True
-		EndIf
-		Sleep(300)
-	WEnd
-
-	_Log("[SRT] ОШИБКА: таймаут запуска Qwen2.5-Omni.")
-	_LlamaStop()
-	Return False
-EndFunc
-
-Func _SrtOmniQueryAudio($sWavPath, $bTwoSpeakers)
-	Local $sB64 = _SrtBase64EncodeFile($sWavPath)
-	If $sB64 = "" Then Return ""
-
-	; Безъякорный промпт для Qwen2.5-Omni (включая fearful и panicked)
-	Local $sPrompt = ""
-	If $bTwoSpeakers Then
-		$sPrompt = "Listen carefully to the vocal energy, pitch, and pace of the two speakers in order. " & _
-				"For each speaker, identify gender (Male or Female) and ONE emotional tone from: " & _
-				"excited, tense, angry, shouting, laughing, surprised, sad, fearful, panicked, whispering, tired, neutral. " & _
-				"Use neutral ONLY if the voice is completely flat and calm. " & _
-				"Reply ONLY in this exact format:" & @LF & "1: <Male/Female> | <emotion>" & @LF & "2: <Male/Female> | <emotion>"
-	Else
-		$sPrompt = "Listen carefully to the speaker's vocal energy, pitch, and pace in this audio clip. " & _
-				"Identify the main speaker's gender (Male or Female) and ONE emotional tone from: " & _
-				"excited, tense, angry, shouting, laughing, surprised, sad, fearful, panicked, whispering, tired, neutral. " & _
-				"Use neutral ONLY if the voice is completely flat and calm; otherwise pick the closest expressive emotion. " & _
-				"Reply ONLY in this exact format: Gender: <Male/Female> | Emotion: <emotion>"
-	EndIf
-
-	Local $sJson = '{"model":"qwen2.5-omni","temperature":0.15,"max_tokens":64,"messages":[{"role":"user","content":[' & _
-			'{"type":"input_audio","input_audio":{"data":"' & $sB64 & '","format":"wav"}},' & _
-			'{"type":"text","text":"' & _JsonEscape($sPrompt) & '"}' & _
-			']}]}'
-
-	Local $oHttp = ObjCreate("WinHttp.WinHttpRequest.5.1")
-	If Not IsObj($oHttp) Then Return ""
-
-	Local $oErr = ObjEvent("AutoIt.Error", "_DummyComErr")
-	$oHttp.SetTimeouts(10000, 10000, 30000, 90000)
-	$oHttp.Open("POST", $g_sLlamaUrl & "/v1/chat/completions", True)
-	$oHttp.SetRequestHeader("Content-Type", "application/json; charset=utf-8")
-	$oHttp.Send(StringToBinary($sJson, 4))
-
-	Local $hTimer = TimerInit()
-	While Not $oHttp.WaitForResponse(0.1)
-		Switch GUIGetMsg()
-			Case $idBtnStop
-				$g_bStopRequested = True
-				$oHttp.Abort()
-				Return ""
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				$oHttp.Abort()
-				_LlamaStop()
-				_SaveSettings()
-				Exit
-		EndSwitch
-		If TimerDiff($hTimer) > 90000 Then
-			$oHttp.Abort()
-			Return ""
-		EndIf
-	WEnd
-
-	If @error Or $oHttp.Status <> 200 Then Return ""
-	Local $sResp = BinaryToString($oHttp.ResponseBody, 4)
-	Local $aMatch = StringRegExp($sResp, '(?s)(?<=[,\{\s])"content"\s*:\s*"((?:\\.|[^"\\])*)"', 1)
-	If @error Or Not IsArray($aMatch) Then Return ""
-	#forceref $oErr
-	Return _JsonUnescape($aMatch[0])
-EndFunc
-
 Func _SrtParseGenderToken($sText)
 	Local $sLow = StringLower($sText)
 	If StringInStr($sLow, "female") > 0 Or StringInStr($sLow, "woman") > 0 Or StringInStr($sLow, "girl") > 0 Then Return "F"
@@ -954,6 +843,155 @@ Func _SrtParseEmotionToken($sText)
 	If $sClean = "" Then Return "neutral"
 	Local $aW = StringSplit($sClean, " ", 2)
 	Return $aW[0]
+EndFunc
+
+Func _SrtRunOnnxBatchAnalysis(ByRef $aBlocks, $sVideoPath, $sProjDir, ByRef $aMeta, ByRef $oCache, $bHasDict, $sCacheFile, $iNeedAnalyze, $iCachedHits)
+	Local $iN = UBound($aBlocks)
+	Local $sTmpDir = $sProjDir & "\_onnx_tmp"
+	DirRemove($sTmpDir, 1)
+	DirCreate($sTmpDir)
+
+	Local $sListFile = $sTmpDir & "\list.txt"
+	Local $hList = FileOpen($sListFile, 2 + 256)
+	If $hList = -1 Then
+		_Log("[SRT][ONNX] Ошибка создания списка " & $sListFile)
+		DirRemove($sTmpDir, 1)
+		Return False
+	EndIf
+
+	_PreventSleep(True)
+	Local $bHasEmo = FileExists($g_sOnnxEmotionModel)
+	_Log("[SRT][ONNX] Подготовка клипов для CPU-анализа: " & $iNeedAnalyze & " реплик (из кэша: " & $iCachedHits & ", эмоции: " & ($bHasEmo ? "да" : "нет") & ")...")
+	Local $hTimer = TimerInit()
+	Local $iExtracted = 0
+	Local $iClipTotal = 0
+
+	For $i = 0 To $iN - 1
+		If $g_bStopRequested Then ExitLoop
+		If $aBlocks[$i][5] = "" Then ContinueLoop
+		Local $sKey = $aBlocks[$i][1] & "_" & $aBlocks[$i][2]
+		If $bHasDict And $oCache.Exists($sKey) Then ContinueLoop
+
+		Local $fStartSec = $aBlocks[$i][1] / 1000.0
+		Local $fDurSec   = ($aBlocks[$i][2] - $aBlocks[$i][1]) / 1000.0
+		If $fDurSec < 0.8 Then $fDurSec = 0.8
+		If $fDurSec > 10.0 Then $fDurSec = 10.0
+
+		Local $sWavPath = $sTmpDir & "\blk_" & StringFormat("%05d", $i) & ".wav"
+		Local $sFfCmd = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -ss ' & StringFormat("%.3f", $fStartSec) & _
+				' -i "' & $sVideoPath & '" -t ' & StringFormat("%.3f", $fDurSec) & ' -vn -af "highpass=f=80,lowpass=f=4000" -ac 1 -ar 16000 -c:a pcm_s16le "' & $sWavPath & '"'
+		RunWait($sFfCmd, $g_sBinDir, @SW_HIDE)
+
+		$iExtracted += 1
+		If FileExists($sWavPath) And FileGetSize($sWavPath) > 1000 Then
+			FileWriteLine($hList, $sWavPath)
+			$iClipTotal += 1
+		EndIf
+
+		If Mod($iExtracted, 10) = 0 Or $iExtracted = $iNeedAnalyze Then
+			GUICtrlSetData($idLblStatus, "ONNX: нарезка клипов (" & $iExtracted & "/" & $iNeedAnalyze & ")...")
+			GUICtrlSetData($idProgress, Int(($iExtracted / $iNeedAnalyze) * 35))
+			_UpdateProgressTimer($hTimer, $iExtracted, $iNeedAnalyze)
+		EndIf
+	Next
+	FileClose($hList)
+
+	If $g_bStopRequested Or $iClipTotal = 0 Then
+		DirRemove($sTmpDir, 1)
+		_PreventSleep(False)
+		If $g_bStopRequested Then Return False
+		Return True
+	EndIf
+
+	Local $sCmd = '"' & $g_sOnnxExe & '" --gender "' & $g_sOnnxGenderModel & '"'
+	If $bHasEmo Then $sCmd &= ' --emotion "' & $g_sOnnxEmotionModel & '"'
+	$sCmd &= ' --list "' & $sListFile & '" --threads ' & $g_iOnnxThreads
+
+	_Log("[SRT][ONNX] Запуск onnx_analyze.exe (" & $iClipTotal & " клипов, " & $g_iOnnxThreads & " потоков CPU)...")
+	GUICtrlSetData($idLblStatus, "ONNX: загрузка моделей в RAM...")
+	Local $iPid = Run($sCmd, $g_sBinDir & "\onnx", @SW_HIDE, $STDOUT_CHILD + $STDERR_MERGED)
+	If $iPid = 0 Then
+		_Log("[SRT][ONNX] Не удалось запустить onnx_analyze.exe.")
+		DirRemove($sTmpDir, 1)
+		_PreventSleep(False)
+		Return False
+	EndIf
+
+	Local $hTimerRun = TimerInit()
+	Local $sBuf = ""
+	Local $iDone = 0
+	Local $iMaleCnt = 0, $iFemCnt = 0
+	Local $hCache = FileOpen($sCacheFile, 1 + 256)
+
+	While 1
+		If $g_bStopRequested Then
+			ProcessClose($iPid)
+			ExitLoop
+		EndIf
+
+		Local $sChunk = StdoutRead($iPid)
+		Local $bEof = (@error <> 0)
+		If $sChunk <> "" Then
+			$sBuf &= $sChunk
+			While 1
+				Local $iNl = StringInStr($sBuf, @LF)
+				If $iNl = 0 Then ExitLoop
+				Local $sLine = StringStripWS(StringLeft($sBuf, $iNl - 1), 3)
+				$sBuf = StringMid($sBuf, $iNl + 1)
+				If $sLine = "" Then ContinueLoop
+
+				Local $aP = StringSplit($sLine, "|", 2)
+				If UBound($aP) >= 3 Then
+					Local $aIdxM = StringRegExp($aP[0], "blk_(\d+)\.wav$", 1)
+					If Not @error Then
+						Local $iIdx = Int($aIdxM[0])
+						If $iIdx >= 0 And $iIdx < $iN Then
+							Local $sG = (StringUpper(StringStripWS($aP[1], 3)) = "F") ? "F" : "M"
+							Local $sE = _SrtParseEmotionToken($aP[2])
+							$aMeta[$iIdx][0] = $sG
+							$aMeta[$iIdx][1] = $sE
+							$aMeta[$iIdx][2] = $sG
+							$aMeta[$iIdx][3] = $sE
+
+							Local $sKey = $aBlocks[$iIdx][1] & "_" & $aBlocks[$iIdx][2]
+							Local $sRow = $sKey & @TAB & $sG & @TAB & $sE & @TAB & $sG & @TAB & $sE
+							If $bHasDict Then $oCache.Item($sKey) = $sRow
+							If $hCache <> -1 Then FileWriteLine($hCache, $sRow)
+
+							If $sG = "F" Then
+								$iFemCnt += 1
+							Else
+								$iMaleCnt += 1
+							EndIf
+							$iDone += 1
+							If Mod($iDone, 5) = 0 Or $iDone = $iClipTotal Then
+								GUICtrlSetData($idLblStatus, "ONNX CPU (" & $iDone & "/" & $iClipTotal & "): M=" & $iMaleCnt & " / F=" & $iFemCnt)
+								GUICtrlSetData($idProgress, 35 + Int(($iDone / $iClipTotal) * 65))
+								_UpdateProgressTimer($hTimerRun, $iDone, $iClipTotal)
+							EndIf
+						EndIf
+					EndIf
+				ElseIf StringInStr($sLine, "ERROR") Then
+					_Log("[SRT][ONNX] " & $sLine)
+				EndIf
+			WEnd
+		EndIf
+
+		If $bEof And Not ProcessExists($iPid) Then ExitLoop
+		Sleep(25)
+	WEnd
+
+	If $hCache <> -1 Then FileClose($hCache)
+	DirRemove($sTmpDir, 1)
+	_PreventSleep(False)
+
+	If $g_bStopRequested Then
+		_Log("[SRT][ONNX] Анализ остановлен пользователем (успели обработать: " & $iDone & "/" & $iClipTotal & ").")
+		Return False
+	EndIf
+
+	_Log("[SRT][ONNX] Анализ завершён: " & $iDone & "/" & $iClipTotal & " (M=" & $iMaleCnt & ", F=" & $iFemCnt & ").")
+	Return True
 EndFunc
 
 Func _SrtEnsureOmniAnalysis(ByRef $aBlocks, $sVideoPath, $sProjDir, ByRef $aMeta)
@@ -1002,126 +1040,21 @@ Func _SrtEnsureOmniAnalysis(ByRef $aBlocks, $sVideoPath, $sProjDir, ByRef $aMeta
 	Next
 
 	If $iNeedAnalyze = 0 Then
-		If $iCachedHits > 0 Then _Log("[SRT] Анализ Qwen2.5-Omni загружен из кэша (" & $iCachedHits & " реплик).")
+		If $iCachedHits > 0 Then _Log("[SRT][ONNX] Анализ пола/эмоций загружен из кэша (" & $iCachedHits & " реплик).")
 		Return True
 	EndIf
 
 	If $sVideoPath = "" Or Not FileExists($sVideoPath) Then
-		_Log("[SRT] Видеофайл не указан - анализ пола/эмоций (Qwen2.5-Omni) пропущен.")
+		_Log("[SRT][ONNX] Видеофайл не указан - анализ пола/эмоций пропущен.")
 		Return True
 	EndIf
-	If $g_sOmniModel = "" Or Not FileExists($g_sOmniModel) Or $g_sOmniMmproj = "" Or Not FileExists($g_sOmniMmproj) Then
-		_Log("[SRT] Qwen2.5-Omni или mmproj не заданы в «Настройки...» - анализ аудио пропущен.")
-		Return True
-	EndIf
-	If Not FileExists($g_sFfmpegExe) Or Not FileExists($g_sLlamaExe) Then
-		_Log("[SRT] Не найден ffmpeg.exe или llama-server.exe - анализ аудио пропущен.")
+	If Not FileExists($g_sFfmpegExe) Or Not FileExists($g_sOnnxExe) Or Not FileExists($g_sOnnxGenderModel) Then
+		_Log("[SRT][ONNX] Не найден Bin\onnx\onnx_analyze.exe или gender.onnx - анализ аудио пропущен (будет голос Автора).")
 		Return True
 	EndIf
 
-	If Not _SrtOmniStart() Then Return False
-
-	Local $sTmpDir = $sProjDir & "\_omni_tmp"
-	DirCreate($sTmpDir)
-	Local $sTmpWav = $sTmpDir & "\clip.wav"
-
-	_PreventSleep(True)
-	_Log("[SRT] Анализ аудио Qwen2.5-Omni: " & $iNeedAnalyze & " реплик (из кэша: " & $iCachedHits & ")...")
-	Local $hTimer = TimerInit()
-	Local $iDone = 0
-	_UpdateProgressTimer($hTimer, 0, $iNeedAnalyze)
-
-	For $i = 0 To $iN - 1
-		If $g_bStopRequested Then ExitLoop
-		If $aBlocks[$i][5] = "" Then ContinueLoop
-
-		Local $sKey = $aBlocks[$i][1] & "_" & $aBlocks[$i][2]
-		If $bHasDict And $oCache.Exists($sKey) Then ContinueLoop
-
-		Local $fStartSec = $aBlocks[$i][1] / 1000.0
-		Local $fDurSec   = ($aBlocks[$i][2] - $aBlocks[$i][1]) / 1000.0
-		If $fDurSec < 0.8 Then $fDurSec = 0.8
-		If $fDurSec > 10.0 Then $fDurSec = 10.0
-
-		FileDelete($sTmpWav)
-		Local $sFfCmd = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -ss ' & StringFormat("%.3f", $fStartSec) & _
-				' -t ' & StringFormat("%.3f", $fDurSec) & ' -i "' & $sVideoPath & '" -vn -ac 1 -ar 16000 -c:a pcm_s16le "' & $sTmpWav & '"'
-		RunWait($sFfCmd, $g_sBinDir, @SW_HIDE)
-
-		Local $bTwo = _SrtIsDialogueBlock($aBlocks[$i][5])
-		Local $sG1 = "M", $sE1 = "neutral", $sG2 = "M", $sE2 = "neutral"
-
-		If FileExists($sTmpWav) And FileGetSize($sTmpWav) > 1000 Then
-			GUICtrlSetData($idLblStatus, "Qwen2.5-Omni (" & ($iDone + 1) & "/" & $iNeedAnalyze & "): реплика #" & $aBlocks[$i][0])
-			Local $sAns = _SrtOmniQueryAudio($sTmpWav, $bTwo)
-			If $g_bStopRequested Then ExitLoop
-
-			If $sAns <> "" Then
-				If $bTwo Then
-					Local $aL = StringSplit(StringReplace(StringReplace($sAns, @CRLF, @LF), @CR, @LF), @LF, 2)
-					Local $iFound = 0
-					For $k = 0 To UBound($aL) - 1
-						Local $sLine = StringStripWS($aL[$k], 3)
-						If $sLine = "" Then ContinueLoop
-						Local $iPipe = StringInStr($sLine, "|")
-						Local $sLeft = ($iPipe > 0) ? StringLeft($sLine, $iPipe - 1) : $sLine
-						Local $sRight = ($iPipe > 0) ? StringMid($sLine, $iPipe + 1) : "neutral"
-						If $iFound = 0 Then
-							$sG1 = _SrtParseGenderToken($sLeft)
-							$sE1 = _SrtParseEmotionToken($sRight)
-							$iFound = 1
-						Else
-							$sG2 = _SrtParseGenderToken($sLeft)
-							$sE2 = _SrtParseEmotionToken($sRight)
-							$iFound = 2
-							ExitLoop
-						EndIf
-					Next
-					If $iFound < 2 Then
-						$sG2 = $sG1
-						$sE2 = $sE1
-					EndIf
-				Else
-					Local $iPipe = StringInStr($sAns, "|")
-					Local $sLeft = ($iPipe > 0) ? StringLeft($sAns, $iPipe - 1) : $sAns
-					Local $sRight = ($iPipe > 0) ? StringMid($sAns, $iPipe + 1) : "neutral"
-					$sRight = StringRegExpReplace($sRight, "(?i)emotion\s*:\s*", "")
-					$sG1 = _SrtParseGenderToken($sLeft)
-					$sE1 = _SrtParseEmotionToken($sRight)
-					$sG2 = $sG1
-					$sE2 = $sE1
-				EndIf
-			EndIf
-		EndIf
-
-		$aMeta[$i][0] = $sG1
-		$aMeta[$i][1] = $sE1
-		$aMeta[$i][2] = $sG2
-		$aMeta[$i][3] = $sE2
-
-		Local $sRow = $sKey & @TAB & $sG1 & @TAB & $sE1 & @TAB & $sG2 & @TAB & $sE2
-		If $bHasDict Then $oCache.Item($sKey) = $sRow
-		Local $hC = FileOpen($sCacheFile, 1 + 256)
-		If $hC <> -1 Then
-			FileWriteLine($hC, $sRow)
-			FileClose($hC)
-		EndIf
-
-		$iDone += 1
-		GUICtrlSetData($idProgress, Round(($iDone / $iNeedAnalyze) * 100))
-		_UpdateProgressTimer($hTimer, $iDone, $iNeedAnalyze)
-	Next
-
-	DirRemove($sTmpDir, 1)
-	_LlamaStop(True)
-	_PreventSleep(False)
-
-	Return (Not $g_bStopRequested)
+	Return _SrtRunOnnxBatchAnalysis($aBlocks, $sVideoPath, $sProjDir, $aMeta, $oCache, $bHasDict, $sCacheFile, $iNeedAnalyze, $iCachedHits)
 EndFunc
-
-; =========================================================
-; 4. ПАКЕТНЫЙ ПЕРЕВОД .SRT (LLM, С БУКВОЙ «Ё» И КОНТРОЛЕМ TSV)
-; =========================================================
 
 Func _SrtRoleLabelFromMeta($sGen, $sEmo)
 	Local $sRole = ($sGen = "F") ? "Female speaker" : "Male speaker"
@@ -1845,6 +1778,172 @@ Func _SrtMakeWavHeader($iDataBytes, $iSampleRate = 44100, $iChannels = 1, $iBits
 	Return DllStructGetData($tRaw, 1)
 EndFunc
 
+Func _SrtGetWavDurationMsFast($sWavPath)
+	Local $h = FileOpen($sWavPath, 16)
+	If $h = -1 Then Return 0
+	Local $b = FileRead($h, 44)
+	FileClose($h)
+	If BinaryLen($b) < 44 Then Return 0
+	If BinaryToString(BinaryMid($b, 1, 4)) <> "RIFF" Or BinaryToString(BinaryMid($b, 9, 4)) <> "WAVE" Then Return 0
+
+	Local $iByteRate = Int(BinaryMid($b, 29, 4))
+	If $iByteRate <= 0 Then Return 0
+
+	Local $iFileSize = FileGetSize($sWavPath)
+	Local $iDataSize = 0
+	If BinaryToString(BinaryMid($b, 37, 4)) = "data" Then
+		$iDataSize = Int(BinaryMid($b, 41, 4))
+		If $iFileSize < ($iDataSize + 44) Then Return 0
+	Else
+		$iDataSize = $iFileSize - 44
+	EndIf
+	If $iDataSize <= 0 Then Return 0
+
+	Return Int(Round(($iDataSize / $iByteRate) * 1000.0))
+EndFunc
+
+Func _SrtPreflightSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir)
+	Local $iN = UBound($aBlocks)
+	Local $aValid[0]
+	For $i = 0 To $iN - 1
+		If $aBlocks[$i][5] <> "" Then _ArrayAdd($aValid, $i)
+	Next
+	Local $iCnt = UBound($aValid)
+	If $iCnt < 3 Then Return True
+
+	Local $iEffStart = 0
+	Local $iConsec = 0
+	Local $iTotalOver = 0
+	Local $iCascades = 0
+	Local $sDetails = ""
+
+	For $k = 0 To $iCnt - 1
+		Local $iIdx = $aValid[$k]
+		Local $iOrigStart = $aBlocks[$iIdx][1]
+		Local $iOrigEnd   = $aBlocks[$iIdx][2]
+		If $iEffStart < $iOrigStart Then $iEffStart = $iOrigStart
+
+		Local $iNextStart = ($k < $iCnt - 1) ? $aBlocks[$aValid[$k + 1]][1] : ($iOrigEnd + 10000)
+		Local $sWavName = StringFormat("srt_%04d.wav", $iIdx + 1)
+		Local $sWavPath = $sWavDir & "\" & $sWavName
+
+		Local $iEstMs = 0
+		If FileExists($sWavPath) And FileGetSize($sWavPath) > 1000 Then
+			$iEstMs = _SrtGetWavDurationMsFast($sWavPath)
+		EndIf
+		If $iEstMs <= 0 Then
+			Local $iChars = StringLen(StringStripWS($aBlocks[$iIdx][5], 7))
+			Local $fOrigSec = ($iOrigEnd - $iOrigStart) / 1000.0
+			If $fOrigSec < 0.4 Then $fOrigSec = 0.4
+			Local $fRate = (($iChars / $fOrigSec) > 16.0) ? 16.0 : 14.0
+			$iEstMs = Int(Round(($iChars / $fRate + 0.25) * 1000.0))
+		EndIf
+
+		Local $iAvailMs = $iNextStart - $iEffStart
+		Local $iMinMs = Int(Round($iEstMs / $g_fSrtMaxAtempo))
+		If $iMinMs > $iAvailMs And $k < $iCnt - 1 Then
+			$iTotalOver += 1
+			$iConsec += 1
+			Local $iOverMs = ($iEffStart + $iMinMs) - $iNextStart
+			$sDetails &= "Блок #" & $aBlocks[$iIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
+					"  Прогноз WAV: ~" & $iEstMs & " мс (при x" & $g_fSrtMaxAtempo & ": " & $iMinMs & " мс), окно: " & $iAvailMs & " мс, перехлёст: +" & $iOverMs & " мс" & @CRLF & _
+					"  Текст: " & StringReplace($aBlocks[$iIdx][5], @LF, " / ") & @CRLF & @CRLF
+			If $iConsec = $g_iSrtMaxConsecShift Then $iCascades += 1
+			$iEffStart = $iEffStart + $iMinMs
+		Else
+			$iConsec = 0
+			Local $iUsedMs = ($iEstMs > $iAvailMs) ? $iAvailMs : $iEstMs
+			$iEffStart = $iEffStart + $iUsedMs
+		EndIf
+	Next
+
+	Local $fOverPct = ($iTotalOver / $iCnt) * 100.0
+	_Log("[SRT][Pre-flight] Прогноз синхронизации: перехлёстов " & $iTotalOver & "/" & $iCnt & " (" & StringFormat("%.1f", $fOverPct) & "%), каскадов 3+ подряд: " & $iCascades & ".")
+
+	; Стоп только если "совсем ни в какие ворота": >20% перехлёстов ИЛИ >=3 каскада
+	If $fOverPct > 20.0 Or $iCascades >= 3 Then
+		Local $sRep = $sProjDir & "\preflight_report.txt"
+		Local $sHdr = "=== PRE-FLIGHT ПРЕДУПРЕЖДЕНИЕ СИНХРОНИЗАЦИИ SRT ===" & @CRLF & _
+				"Перехлёстов по прогнозу: " & $iTotalOver & " из " & $iCnt & " (" & StringFormat("%.1f", $fOverPct) & "%)" & @CRLF & _
+				"Каскадов из " & $g_iSrtMaxConsecShift & "+ сдвигов подряд: " & $iCascades & @CRLF & _
+				"Рекомендуется сократить длинные реплики в .srt до запуска Drama 3." & @CRLF & @CRLF
+		_WriteUtf8NoBom($sRep, $sHdr & $sDetails)
+		ShellExecute($sRep)
+		Local $iAns = MsgBox(4 + 48, "Pre-flight проверка SRT", _
+				"Прогноз синхронизации выглядит плохо:" & @CRLF & _
+				"• Перехлёстов: " & $iTotalOver & " из " & $iCnt & " (" & StringFormat("%.1f", $fOverPct) & "%)" & @CRLF & _
+				"• Каскадов " & $g_iSrtMaxConsecShift & "+ сдвигов подряд: " & $iCascades & @CRLF & @CRLF & _
+				"Отчёт preflight_report.txt открыт." & @CRLF & _
+				"Остановить озвучку сейчас, чтобы подправить .srt? (Да = остановить, Нет = всё равно озвучить)", 0, $hGUI)
+		If $iAns = 6 Then Return False
+	EndIf
+	Return True
+EndFunc
+
+Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec)
+	$iOutConsec = 0
+	Local $iN = UBound($aBlocks)
+	Local $aValid[0]
+	For $i = 0 To $iN - 1
+		If $aBlocks[$i][5] <> "" Then _ArrayAdd($aValid, $i)
+	Next
+	Local $iCnt = UBound($aValid)
+	If $iCnt < $g_iSrtMaxConsecShift Then Return True
+
+	Local $iEffStart = 0
+	Local $iConsec = 0
+	Local $sChainLog = ""
+
+	For $k = 0 To $iCnt - 1
+		Local $iIdx = $aValid[$k]
+		Local $sWavName = StringFormat("srt_%04d.wav", $iIdx + 1)
+		Local $sWavPath = $sWavDir & "\" & $sWavName
+		If Not FileExists($sWavPath) Then ExitLoop
+
+		Local $iDurMs = _SrtGetWavDurationMsFast($sWavPath)
+		If $iDurMs <= 0 Then ExitLoop
+
+		Local $iOrigStart = $aBlocks[$iIdx][1]
+		Local $iOrigEnd   = $aBlocks[$iIdx][2]
+		If $iEffStart < $iOrigStart Then $iEffStart = $iOrigStart
+
+		Local $iNextStart = ($k < $iCnt - 1) ? $aBlocks[$aValid[$k + 1]][1] : ($iOrigEnd + 10000)
+		Local $iAvailMs = $iNextStart - $iEffStart
+		Local $iMinMs = Int(Round($iDurMs / $g_fSrtMaxAtempo))
+
+		If $iMinMs > $iAvailMs And $k < $iCnt - 1 Then
+			$iConsec += 1
+			Local $iOverMs = ($iEffStart + $iMinMs) - $iNextStart
+			Local $sEntry = "Блок #" & $aBlocks[$iIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
+					"  Старт: " & _SrtMsToTime($iOrigStart) & " -> сдвинут на " & _SrtMsToTime($iEffStart) & @CRLF & _
+					"  WAV: " & $iDurMs & " мс (при x" & $g_fSrtMaxAtempo & ": " & $iMinMs & " мс), окно: " & $iAvailMs & " мс, перехлёст: +" & $iOverMs & " мс" & @CRLF & _
+					"  Текст: " & StringReplace($aBlocks[$iIdx][5], @LF, " / ") & @CRLF & @CRLF
+			$sChainLog &= $sEntry
+			$iEffStart = $iEffStart + $iMinMs
+
+			If $iConsec >= $g_iSrtMaxConsecShift Then
+				$iOutConsec = $iConsec
+				Local $sStopRep = $sProjDir & "\sync_stop_report.txt"
+				Local $sHdr = "=== ОСТАНОВКА СИНХРОНИЗАЦИИ SRT (3 СДВИГА ПОДРЯД, ЖИВОЙ КОНТРОЛЬ) ===" & @CRLF & _
+						"Обнаружено прямо во время озвучки Drama 3 - процесс остановлен досрочно." & @CRLF & _
+						"Порог ускорения: atempo <= " & $g_fSrtMaxAtempo & ", подряд сдвигов: " & $iConsec & @CRLF & @CRLF
+				_WriteUtf8NoBom($sStopRep, $sHdr & $sChainLog)
+				_Log("[SRT][RollingSync] СТОП! 3 сдвига подряд на " & $sWavName & " (Блок #" & $aBlocks[$iIdx][0] & "). Отчёт: " & $sStopRep)
+				ShellExecute($sStopRep)
+				Return False
+			EndIf
+		Else
+			$iConsec = 0
+			$sChainLog = ""
+			Local $iUsedMs = ($iDurMs > $iAvailMs) ? $iAvailMs : $iDurMs
+			$iEffStart = $iEffStart + $iUsedMs
+		EndIf
+	Next
+
+	$iOutConsec = $iConsec
+	Return True
+EndFunc
+
 Func _SrtRunDubbing()
 	Local $sSrtPath = StringStripWS(GUICtrlRead($idInSrt), 3)
 	Local $sVidPath = StringStripWS(GUICtrlRead($idInVideo), 3)
@@ -1982,6 +2081,12 @@ Func _SrtRunDubbing()
 			Return
 		EndIf
 
+		If Not _SrtPreflightSyncCheck($aBlocks, $sWavDir, $sProjDir) Then
+			DirRemove($sSeqOutDir, 1)
+			_FinishPipeline("[SRT] Озвучка отменена по результатам Pre-flight проверки (см. preflight_report.txt).")
+			Return
+		EndIf
+
 		Local $sJsonReqs = ""
 		For $r = 0 To $iTotalReqs - 1
 			Local $sUseWav = ($aReqGen[$r] = "F" And $bHasFemale) ? $sFemaleWav : $sMaleWav
@@ -2032,6 +2137,7 @@ Func _SrtRunDubbing()
 		EndIf
 
 		Local $sBuf = ""
+		Local $bRollingStop = False
 		Local $iAlreadyDone = $iValidBlocks - $iToGen
 		Local $hTtsTimer = TimerInit()
 		Local $iLastCheck = TimerInit()
@@ -2070,13 +2176,21 @@ Func _SrtRunDubbing()
 			If TimerDiff($iLastCheck) > 900 Then
 				$iLastCheck = TimerInit()
 				_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $g_sFfmpegExe, False)
+				Local $iLiveConsec = 0
+				If Not _SrtRollingSyncCheck($aBlocks, $sWavDir, $sProjDir, $iLiveConsec) Then
+					$g_bStopRequested = True
+					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+					$bRollingStop = True
+					ExitLoop
+				EndIf
 				Local $aWavNow = _FileListToArray($sWavDir, "srt_*.wav", $FLTA_FILES)
 				If Not @error Then
 					Local $iDoneNow = $aWavNow[0]
 					Local $iPct = Round(($iDoneNow / $iValidBlocks) * 100)
 					If $iPct > 99 Then $iPct = 99
 					GUICtrlSetData($idProgress, $iPct)
-					GUICtrlSetData($idLblStatus, "Озвучка SRT: готово " & $iDoneNow & " из " & $iValidBlocks & " (" & $iPct & "%)")
+					Local $sShiftTag = ($iLiveConsec > 0) ? (" | сдвиги: " & $iLiveConsec & "/" & $g_iSrtMaxConsecShift) : ""
+					GUICtrlSetData($idLblStatus, "Озвучка SRT: готово " & $iDoneNow & " из " & $iValidBlocks & " (" & $iPct & "%)" & $sShiftTag)
 					Local $iDoneRun = $iDoneNow - $iAlreadyDone
 					If $iDoneRun < 0 Then $iDoneRun = 0
 					_UpdateProgressTimer($hTtsTimer, $iDoneRun, $iToGen)
@@ -2089,6 +2203,10 @@ Func _SrtRunDubbing()
 		_PreventSleep(False)
 		DirRemove($sSeqOutDir, 1)
 
+		If $bRollingStop Then
+			_FinishPipeline("[SRT] ОСТАНОВКА СИНХРОНИЗАЦИИ (3 сдвига подряд). См. sync_stop_report.txt.")
+			Return
+		EndIf
 		If $g_bStopRequested Then
 			_FinishPipeline("[SRT] Озвучка остановлена пользователем. Готовые WAV сохранены в " & $sWavDir)
 			Return
@@ -2185,7 +2303,8 @@ Func _SrtSyncAndAssembleTrack(ByRef $aBlocks, $sWavDir, $sSyncDir, $sProjDir, $s
 			$iConsecShifts += 1
 			$iTotalShifts += 1
 			Local $iOverflowMs = ($iEffStart + $iAdjMs) - $iNextStartMs
-			Local $sEntry = "Блок #" & $aBlocks[$iBlkIdx][0] & " [" & $aBlocks[$iBlkIdx][3] & "]" & @CRLF & _
+			Local $sWavName = StringRegExpReplace($aItems[$k][3], "^.*\\", "")
+			Local $sEntry = "Блок #" & $aBlocks[$iBlkIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iBlkIdx][3] & "]" & @CRLF & _
 					"  Старт факт: " & _SrtMsToTime($iEffStart) & " | WAV: " & StringFormat("%.2fс", $iWavMs / 1000.0) & _
 					" | Доступно до след.: " & StringFormat("%.2fс", $iAvailToNext / 1000.0) & _
 					" | Перехлест даже при atempo=" & $g_fSrtMaxAtempo & ": +" & $iOverflowMs & " мс" & @CRLF & _
