@@ -71,7 +71,7 @@ https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 ### Модели (`.gguf` в папку `models\` или в любую папку без русских букв в пути)
 - **Fish Audio Drama 3 (GGUF):** [Jmica/Drama-3-GGUF](https://huggingface.co/Jmica/Drama-3-GGUF) *(рекомендуется `drama-3-backbone-8bit-experts-Q4_K_S.gguf`)*
 - **LLM для тегирования, перевода и пред-озвучного фильтра:** [gemma-4-12B-it-qat-q4](https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/tree/main) или [unsloth/gemma-4-12b-it-GGUF](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) *(рекомендуется `Q4_K_M` или выше)*
-- **CrispASR / Qwen3-ASR (опционально, для кнопки «Создать SRT»):** GGUF-модель для `crispasr.exe` (`--backend qwen3`)
+- **CrispASR / Qwen3-ASR (опционально, для кнопки «Создать SRT»):** GGUF-модель для `crispasr.exe` (`--backend qwen3`) - [Qwen3-ASR-1.7B-Q8_0.gguf](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/blob/main/Qwen3-ASR-1.7B-Q8_0.gguf)
 
 ## Структура папок
 
