@@ -2,10 +2,10 @@
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
 #AutoIt3Wrapper_Icon=assets\microphone.ico
 #AutoIt3Wrapper_UseX64=y
-#AutoIt3Wrapper_Res_Description=AudiobookCombine v14 - Fish Audio Drama 3
-#AutoIt3Wrapper_Res_Fileversion=14.0.0.0
+#AutoIt3Wrapper_Res_Description=AudiobookCombine v15b - Fish Audio Drama 3 + SRT
+#AutoIt3Wrapper_Res_Fileversion=15.0.0.0
 #AutoIt3Wrapper_Res_ProductName=AudiobookCombine
-#AutoIt3Wrapper_Res_ProductVersion=14.0.0.0
+#AutoIt3Wrapper_Res_ProductVersion=15.0.0.0
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
 #include <GUIConstantsEx.au3>
@@ -29,7 +29,11 @@ OnAutoItExitRegister("_OnExitCleanup")
 Global Const $g_sBaseDir           = @ScriptDir
 Global Const $g_sAssetsDir         = $g_sBaseDir & "\assets"
 Global Const $g_sBinDir            = $g_sBaseDir & "\Bin"
+Global Const $g_sFfmpegExe         = $g_sBinDir & "\ffmpeg.exe"
+Global Const $g_sFfprobeExe        = $g_sBinDir & "\ffprobe.exe"
 Global Const $g_sLlamaExe          = $g_sBinDir & "\llama.cpp\llama-server.exe"
+Global Const $g_sCrispAsrExe       = $g_sBinDir & "\CrispASR\crispasr.exe"
+Global Const $g_sCrispVadModel     = $g_sBinDir & "\CrispASR\ggml-silero-v6.2.0.bin"
 Global Const $g_sWhisperExe        = $g_sBinDir & "\whisper\whisper-cli.exe"
 Global Const $g_sWhisperModel      = $g_sBinDir & "\whisper\ggml\ggml-base-q8_0.bin"
 Global Const $g_iWhisperThreads    = 8
@@ -70,26 +74,57 @@ Global $g_iRunningPid     = 0
 Global $g_iLlamaPid       = 0
 Global $g_sActiveProjDir  = ""
 Global $g_bSkipDone       = True
+Global $g_sDramaModel     = ""
+Global $g_sLlmModel       = ""
+Global $g_sOmniModel      = ""
+Global $g_sOmniMmproj     = ""
+Global $g_sCrispAsrModel  = ""
+Global $g_sSrtAsrLang     = "en"
+
+; === Единая песочная палитра ===
+Global Const $g_iClrSandBg      = 0xEFE4CE
+Global Const $g_iClrSandBtn     = 0xD4B886
+Global Const $g_iClrSandBtnStop = 0xD08A70
+Global Const $g_iClrSandText    = 0x2B2118
+Global Const $g_iClrSandSubText = 0x4A3C2C
+Global Const $g_iClrSandInput   = 0xFAF5EA
+
+; === Рабочие пороги и параметры SRT ===
+Global Const $g_fSrtMaxAtempo      = 1.4
+Global Const $g_iSrtMaxConsecShift = 3
+Global Const $g_iSrtTransBatch     = 12
+Global Const $g_fSrtTargetLufs     = -16.0
+Global Const $g_fSrtTargetTp       = -1.5
+Global Const $g_fSrtTargetLra      = 11.0
+Global Const $g_fSrtDuckLevel      = 0.30
+Global Const $g_fSrtDuckHoldSec    = 0.50
+Global Const $g_fSrtLimiterLimit   = 0.95
+Global Const $g_iSrtNonLatinMaxDel = 4
+Global Const $g_sSrtOutSuffix      = "_ru"
+Global Const $g_iSrtTimingGapMs    = 25
+Global Const $g_sSrtDefaultAsrLang = "en"
 
 _EnsureDirs()
 _GDIPlus_Startup()
 _InitBgCanvas()
 
-; === Создание окна 960x540 ===
-Global $hGUI = GUICreate("Аудиокнижный комбайн v14 - Drama 3", 960, 540, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU, $WS_MINIMIZEBOX))
+; === Создание окна 960x720 ===
+Global $hGUI = GUICreate("Аудиокнижный комбайн v15b - Drama 3", 960, 720, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU, $WS_MINIMIZEBOX))
 If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 GUISetFont(9, 400, 0, "Segoe UI")
 
-; Фон
+; Фон (из GDI+ буфера с аккуратным разделителем на y=336)
+Global $idPicBg = 0
 If FileExists($g_sImgBg) Then
-	GUICtrlCreatePic($g_sImgBg, 0, 0, 960, 540)
-	GUICtrlSetState(-1, $GUI_DISABLE)
+	$idPicBg = GUICtrlCreatePic("", 0, 0, 960, 720)
+	_ApplyBgCanvasToPic($idPicBg)
+	GUICtrlSetState($idPicBg, $GUI_DISABLE)
 EndIf
 
 ; =========================================================
-; 1. ВЕРХНИЙ ЯРУС - Статус, лампочки, справка и VU-метр
+; 1. ВЕРХНИЙ ЯРУС - Статус, лампочки, настройки, проекты и VU-метр
 ; =========================================================
-GUICtrlCreateLabel("АУДИОКНИЖНЫЙ КОМБАЙН v14  |  FISH DRAMA 3", 72, 24, 580, 24)
+GUICtrlCreateLabel("АУДИОКНИЖНЫЙ КОМБАЙН v15b  |  FISH DRAMA 3", 72, 24, 580, 24)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 12, 700, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x2B2118)
@@ -116,19 +151,25 @@ GUICtrlSetColor(-1, 0x2B2118)
 Global $idLampLlama = GUICtrlCreatePic("", 72, 88, 24, 24)
 _SetPngOnPic($idLampLlama, $g_sPngOff, 72, 88, 24, 24)
 
-Global $idLblLlama = GUICtrlCreateLabel("llama.cpp:", 102, 92, 80, 18)
+Global $idLblLlama = GUICtrlCreateLabel("llama.cpp:", 102, 92, 68, 18)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 9, 600, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x2B2118)
 
-Global $idLblLlamaSt = GUICtrlCreateLabel("проверка...", 184, 92, 340, 18)
+Global $idLblLlamaSt = GUICtrlCreateLabel("проверка...", 172, 92, 256, 18)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetColor(-1, 0x4A3C2C)
 
-Global $idBtnCheck = GUICtrlCreateButton("Проверить", 530, 88, 86, 24)
+Global $idBtnCheck = GUICtrlCreateButton("Проверить", 434, 88, 82, 24)
 GUICtrlSetTip($idBtnCheck, "Повторно проверить CUDA, свободную VRAM, llama-server и whisper-cli")
 
-Global $idBtnProjects = GUICtrlCreateButton("Проекты...", 622, 88, 94, 24)
+Global $idBtnSettings = GUICtrlCreateButton("Настройки...", 522, 88, 96, 24)
+GUICtrlSetBkColor($idBtnSettings, 0xD4B886)
+GUICtrlSetColor($idBtnSettings, 0x2B2118)
+GUICtrlSetFont($idBtnSettings, 9, 600, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSettings, "Пути к моделям GGUF (Drama 3, LLM, Qwen2.5-Omni и mmproj)")
+
+Global $idBtnProjects = GUICtrlCreateButton("Проекты...", 624, 88, 92, 24)
 GUICtrlSetBkColor($idBtnProjects, 0xD4B886)
 GUICtrlSetColor($idBtnProjects, 0x2B2118)
 GUICtrlSetFont($idBtnProjects, 9, 600, 0, "Segoe UI")
@@ -147,16 +188,8 @@ Global $idBtnBook = GUICtrlCreateButton("Обзор...", $iLeftX + 362, $iY + 17
 GUICtrlSetTip($idInBook, "Путь к исходному файлу книги (.fb2, .fb2.zip, .txt) или имя загруженного проекта")
 GUICtrlSetTip($idBtnBook, "Выбрать новую книгу для нарезки и озвучки")
 
-; Модель Drama 3
-$iY += 48
-_MakeLabel("Модель Drama 3 (.gguf):", $iLeftX, $iY, 260, 18)
-Global $idInModel  = GUICtrlCreateInput("", $iLeftX, $iY + 18, 356, 22)
-Global $idBtnModel = GUICtrlCreateButton("Обзор...", $iLeftX + 362, $iY + 17, 74, 24)
-GUICtrlSetTip($idInModel, "Путь к GGUF-модели Fish Audio Drama 3")
-GUICtrlSetTip($idBtnModel, "Выбрать файл модели Drama 3 (.gguf)")
-
 ; Голоса (3 компактных списка в ряд: Автор | Мужской | Женский)
-$iY += 48
+$iY += 50
 _MakeLabel("Автор (основной):", $iLeftX, $iY, 140, 18)
 Global $idCmbVoiceAuthor = GUICtrlCreateCombo("", $iLeftX, $iY + 18, 140, 24, BitOR($CBS_DROPDOWNLIST, $WS_VSCROLL))
 
@@ -166,20 +199,17 @@ Global $idCmbVoiceMale   = GUICtrlCreateCombo("", $iLeftX + 148, $iY + 18, 140, 
 _MakeLabel("Женский:", $iLeftX + 296, $iY, 140, 18)
 Global $idCmbVoiceFemale = GUICtrlCreateCombo("", $iLeftX + 296, $iY + 18, 140, 24, BitOR($CBS_DROPDOWNLIST, $WS_VSCROLL))
 
-; Промпт + кнопки добавления голоса и открытия папки вывода
-$iY += 48
-_MakeLabel("Промпт тегирования (prompts\):", $iLeftX, $iY, 210, 18)
-Global $idCmbPrompt  = GUICtrlCreateCombo("", $iLeftX, $iY + 18, 206, 24, BitOR($CBS_DROPDOWNLIST, $WS_VSCROLL))
-Global $idBtnAddMp3  = GUICtrlCreateButton("+ Добавить MP3", $iLeftX + 212, $iY + 17, 118, 24)
-Global $idBtnOpenOut = GUICtrlCreateButton("Папка вывода", $iLeftX + 336, $iY + 17, 100, 24)
-GUICtrlSetTip($idCmbPrompt, "Системный промпт для LLM-тегирования из папки prompts\")
+; Кнопки добавления голоса и открытия папки вывода (50/50 по ширине колонки 436 px)
+$iY += 50
+Global $idBtnAddMp3  = GUICtrlCreateButton("+ Добавить MP3", $iLeftX, $iY + 14, 215, 28)
+Global $idBtnOpenOut = GUICtrlCreateButton("Папка вывода", $iLeftX + 221, $iY + 14, 215, 28)
 GUICtrlSetTip($idBtnAddMp3, "Конвертировать MP3/WAV в референс голоса (44100 Hz, mono) и добавить в voices\")
 GUICtrlSetTip($idBtnOpenOut, "Открыть папку проектов: " & $g_sOutputDir)
 
-; Полоса QC и ручной сборки MP3 (y=324, на одном уровне с ТЕГИРОВАТЬ / ОЗВУЧИТЬ / СТОП)
-Global $idBtnQcRun    = GUICtrlCreateButton("ПРОВЕРКА QC", $iLeftX, 324, 142, 36)
-Global $idBtnQcReport = GUICtrlCreateButton("Отчет QC...", $iLeftX + 148, 324, 136, 36)
-Global $idBtnMp3      = GUICtrlCreateButton("Собрать MP3", $iLeftX + 290, 324, 146, 36)
+; Полоса QC и ручной сборки MP3 (y=286, на одном уровне с ТЕГИРОВАТЬ / ОЗВУЧИТЬ / СТОП)
+Global $idBtnQcRun    = GUICtrlCreateButton("ПРОВЕРКА QC", $iLeftX, 286, 142, 36)
+Global $idBtnQcReport = GUICtrlCreateButton("Отчет QC...", $iLeftX + 148, 286, 136, 36)
+Global $idBtnMp3      = GUICtrlCreateButton("Собрать MP3", $iLeftX + 290, 286, 146, 36)
 
 GUICtrlSetBkColor($idBtnQcRun, 0xD4B886)
 GUICtrlSetColor($idBtnQcRun, 0x2B2118)
@@ -209,7 +239,7 @@ GUICtrlSetData($idCmbVram, "Авто|8 ГБ (40 слоев в RAM)|12 ГБ (32 �
 GUICtrlSetTip($idCmbVram, "Количество MoE-слоев Drama 3, выгружаемых в оперативную память (--moe-cpu-expert-layers)")
 
 ; Сэмплирование
-$iY += 48
+$iY += 50
 _MakeLabel("Temp:", $iRightX, $iY + 3, 40, 18)
 Global $idInTemp = GUICtrlCreateInput("1.0", $iRightX + 42, $iY, 55, 22)
 GUICtrlSetTip($idInTemp, "Temperature для Drama 3 (1.0 - живые эмоции и выразительность, ниже - ровнее)")
@@ -222,8 +252,8 @@ _MakeLabel("Top-K:", $iRightX + 230, $iY + 3, 42, 18)
 Global $idInTopK = GUICtrlCreateInput("4097", $iRightX + 274, $iY, 55, 22)
 GUICtrlSetTip($idInTopK, "Top-K для Drama 3 (рекомендуется 4097)")
 
-; Чекбоксы этапов (без белых фонов - сам чекбокс 16x16 + прозрачная подпись)
-$iY += 34
+; Чекбокс нарезки
+$iY += 32
 Global $idChkSplit    = GUICtrlCreateCheckbox("", $iRightX, $iY + 1, 16, 16)
 GUICtrlSetState(-1, $GUI_CHECKED)
 Global $idLblChkSplit = _MakeLabel("Нарезать книгу (куски до:", $iRightX + 20, $iY + 1, 158, 18)
@@ -232,15 +262,8 @@ Global $idLblChunkSym = _MakeLabel("симв.)", $iRightX + 238, $iY + 1, 48, 18
 GUICtrlSetTip($idChkSplit, "Нарезать исходный файл книги на текстовые куски в папку chunks\")
 GUICtrlSetTip($idInChunkSize, "Максимальный размер одного текстового куска в символах")
 
-; Выбор GGUF-модели для llama-server
-$iY += 26
-_MakeLabel("LLM (.gguf):", $iRightX, $iY + 3, 84, 18)
-Global $idInLlmModel  = GUICtrlCreateInput("", $iRightX + 86, $iY, 194, 22)
-Global $idBtnLlmModel = GUICtrlCreateButton("Обзор...", $iRightX + 284, $iY - 1, 72, 24)
-GUICtrlSetTip($idInLlmModel, "GGUF-модель для llama-server (карта персонажей и расстановка тегов)")
-GUICtrlSetTip($idBtnLlmModel, "Выбрать GGUF-модель для тегирования")
-
-$iY += 36
+; Авто-QC и Карта персонажей
+$iY += 28
 Global $idChkAutoQc       = GUICtrlCreateCheckbox("", $iRightX, $iY + 9, 16, 16)
 GUICtrlSetState($idChkAutoQc, $GUI_UNCHECKED)
 Global $idLblChkAutoQc    = _MakeLabel("Авто-QC (CPU)", $iRightX + 20, $iY + 9, 114, 18)
@@ -259,11 +282,10 @@ GUICtrlSetColor($idBtnCharMapClean, 0x2B2118)
 GUICtrlSetFont($idBtnCharMapClean, 8.5, 700, 0, "Segoe UI")
 GUICtrlSetTip($idBtnCharMapClean, "Проход 2 (парсер, без LLM): очистить проверенный characters.txt и сохранить characters-final.txt")
 
-; Кнопки ТЕГИРОВАТЬ / ОЗВУЧИТЬ / СТОП
-$iY += 48
-Global $idBtnTag   = GUICtrlCreateButton("ТЕГИРОВАТЬ", $iRightX,       $iY, 126, 36)
-Global $idBtnStart = GUICtrlCreateButton("ОЗВУЧИТЬ",   $iRightX + 132, $iY, 126, 36)
-Global $idBtnStop  = GUICtrlCreateButton("СТОП",       $iRightX + 264, $iY,  92, 36)
+; Кнопки ТЕГИРОВАТЬ / ОЗВУЧИТЬ / СТОП (y=286)
+Global $idBtnTag   = GUICtrlCreateButton("ТЕГИРОВАТЬ", $iRightX,       286, 126, 36)
+Global $idBtnStart = GUICtrlCreateButton("ОЗВУЧИТЬ",   $iRightX + 132, 286, 126, 36)
+Global $idBtnStop  = GUICtrlCreateButton("СТОП",       $iRightX + 264, 286,  92, 36)
 GUICtrlSetBkColor($idBtnTag,   0xD4B886)
 GUICtrlSetColor($idBtnTag,     0x2B2118)
 GUICtrlSetFont($idBtnTag,      9, 700, 0, "Segoe UI")
@@ -281,21 +303,75 @@ GUICtrlSetTip($idBtnStop, "Остановить текущую операцию 
 GUICtrlSetState($idBtnStop,    $GUI_DISABLE)
 
 ; =========================================================
-; 3. НИЖНИЙ ЯРУС - Прогресс и лог (x=72..888, ширина 816)
+; 2.5. БЛОК СУБТИТРОВ И ВИДЕО (SRT, y=350..452)
 ; =========================================================
-Global $idLblStatus = GUICtrlCreateLabel("Готов к работе", 72, 376, 456, 18)
+Local $iSrtY = 350
+
+; Левая колонка (x=72..508)
+_MakeLabel("Субтитры (.srt):", $iLeftX, $iSrtY, 240, 18)
+Global $idInSrt  = GUICtrlCreateInput("", $iLeftX, $iSrtY + 18, 356, 22)
+Global $idBtnSrt = GUICtrlCreateButton("Обзор...", $iLeftX + 362, $iSrtY + 17, 74, 24)
+GUICtrlSetTip($idInSrt, "Путь к файлу субтитров (.srt)")
+GUICtrlSetTip($idBtnSrt, "Выбрать файл субтитров (.srt) с автоподхватом видео")
+
+_MakeLabel("Видео (авто / опц.):", $iLeftX, $iSrtY + 48, 240, 18)
+Global $idInVideo  = GUICtrlCreateInput("", $iLeftX, $iSrtY + 66, 356, 22)
+Global $idBtnVideo = GUICtrlCreateButton("Обзор...", $iLeftX + 362, $iSrtY + 65, 74, 24)
+GUICtrlSetTip($idInVideo, "Видеофайл для анализа пола и эмоций через Qwen2.5-Omni (подхватывается автоматически рядом с .srt)")
+GUICtrlSetTip($idBtnVideo, "Выбрать видеофайл вручную")
+
+; Правая колонка (x=532..888, 2 ряда)
+_MakeLabel("Язык перевода:", $iRightX, $iSrtY, 150, 18)
+Global $idCmbSrtLang = GUICtrlCreateCombo("", $iRightX, $iSrtY + 18, 150, 24, BitOR($CBS_DROPDOWN, $WS_VSCROLL))
+GUICtrlSetData($idCmbSrtLang, "Русский|Татарский|Казахский|Грузинский|Армянский", "Русский")
+GUICtrlSetTip($idCmbSrtLang, "Выберите язык перевода из списка или введите свой вручную")
+
+Global $idBtnSrtTrans = GUICtrlCreateButton("Перевод", $iRightX + 156, $iSrtY + 17, 104, 24)
+GUICtrlSetBkColor($idBtnSrtTrans, $g_iClrSandBtn)
+GUICtrlSetColor($idBtnSrtTrans, $g_iClrSandText)
+GUICtrlSetFont($idBtnSrtTrans, 9, 600, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtTrans, "Пакетный перевод .srt через локальную LLM с учетом пола диктора и проверкой trans_<lang>.tsv")
+
+Global $idBtnSrtFiles = GUICtrlCreateButton("Файлы " & ChrW(0x25BE), $iRightX + 266, $iSrtY + 17, 90, 24)
+GUICtrlSetBkColor($idBtnSrtFiles, $g_iClrSandBtn)
+GUICtrlSetColor($idBtnSrtFiles, $g_iClrSandText)
+GUICtrlSetFont($idBtnSrtFiles, 9, 600, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtFiles, "Быстрый доступ: исходный .srt, переведённый .srt, таблица trans_<lang>.tsv и папка проекта")
+
+Global $idBtnSrtAsr = GUICtrlCreateButton("Создать SRT", $iRightX, $iSrtY + 54, 114, 36)
+GUICtrlSetBkColor($idBtnSrtAsr, $g_iClrSandBtn)
+GUICtrlSetColor($idBtnSrtAsr, $g_iClrSandText)
+GUICtrlSetFont($idBtnSrtAsr, 9, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtAsr, "Автономное создание черновика .srt из видео через CrispASR + Silero VAD (с выбором языка оригинала)")
+
+Global $idBtnSrtDub = GUICtrlCreateButton("ОЗВУЧИТЬ SRT", $iRightX + 120, $iSrtY + 54, 124, 36)
+GUICtrlSetBkColor($idBtnSrtDub, $g_iClrSandBtn)
+GUICtrlSetColor($idBtnSrtDub, $g_iClrSandText)
+GUICtrlSetFont($idBtnSrtDub, 9, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtDub, "Двуголосая озвучка субтитров (Автор = мужской, Женский = женский) с пред-озвучным фильтром и синхронизацией")
+
+Global $idBtnSrtMix = GUICtrlCreateButton("Свести _ru", $iRightX + 250, $iSrtY + 54, 106, 36)
+GUICtrlSetBkColor($idBtnSrtMix, $g_iClrSandBtn)
+GUICtrlSetColor($idBtnSrtMix, $g_iClrSandText)
+GUICtrlSetFont($idBtnSrtMix, 9, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtMix, "Даунмикс оригинала, 2-pass LUFS, дакинг до 30%, лимитер и ремукс без перекодирования с суффиксом _ru")
+
+; =========================================================
+; 3. НИЖНИЙ ЯРУС - Прогресс и лог (ниже линии y=478, x=72..888)
+; =========================================================
+Global $idLblStatus = GUICtrlCreateLabel("Готов к работе", 72, 494, 456, 18)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 9, 600, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x2B2118)
 
-Global $idLblTimer = GUICtrlCreateLabel("", 532, 376, 356, 18, $SS_RIGHT)
+Global $idLblTimer = GUICtrlCreateLabel("", 532, 494, 356, 18, $SS_RIGHT)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 8.5, 600, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x4A3C2C)
 
-Global $idProgress = GUICtrlCreateProgress(72, 396, 816, 14)
+Global $idProgress = GUICtrlCreateProgress(72, 516, 816, 14)
 
-Global $idEditLog = GUICtrlCreateEdit("", 72, 416, 816, 96, BitOR($ES_READONLY, $WS_VSCROLL, $ES_AUTOVSCROLL, $ES_MULTILINE))
+Global $idEditLog = GUICtrlCreateEdit("", 72, 538, 816, 148, BitOR($ES_READONLY, $WS_VSCROLL, $ES_AUTOVSCROLL, $ES_MULTILINE))
 GUICtrlSetFont(-1, 9, 400, 0, "Consolas")
 GUICtrlSetBkColor(-1, 0x1E1B18)
 GUICtrlSetColor(-1, 0xE8D8B0)
@@ -307,7 +383,7 @@ _LoadSettings()
 _UpdateVoiceTooltips()
 GUISetState(@SW_SHOW, $hGUI)
 
-_Log("Комбайн v14 запущен. Рабочая папка: " & $g_sBaseDir)
+_Log("Комбайн v15b запущен. Рабочая папка: " & $g_sBaseDir)
 _CheckEnvironment()
 
 ; === Главный цикл ===
@@ -346,22 +422,33 @@ While 1
 				_Log("Выбрана книга: " & $sFile)
 			EndIf
 
-		Case $idBtnModel
-			Local $sInitDir = FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir
-			Local $sModFile = FileOpenDialog("Выберите модель Drama 3 (.gguf)", $sInitDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1)
-			If Not @error Then
-				GUICtrlSetData($idInModel, $sModFile)
-				_Log("Выбрана модель Drama 3: " & $sModFile)
-				_SaveSettings()
-			EndIf
+		Case $idBtnSettings
+			_OpenSettingsDialog()
 
-		Case $idBtnLlmModel
-			Local $sLlmFile = FileOpenDialog("Выберите GGUF-модель для тегирования", $g_sBaseDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1)
-			If Not @error Then
-				GUICtrlSetData($idInLlmModel, $sLlmFile)
-				_Log("Выбрана LLM-модель: " & $sLlmFile)
-				_SaveSettings()
-			EndIf
+		Case $idBtnSrt
+			_SrtBrowseSrt()
+
+		Case $idBtnVideo
+			_SrtBrowseVideo()
+
+		Case $idBtnSrtFiles
+			_SrtShowFilesMenu()
+
+		Case $idBtnSrtAsr
+			_SaveSettings()
+			_SrtRunCreateAsr()
+
+		Case $idBtnSrtTrans
+			_SaveSettings()
+			_SrtRunTranslate()
+
+		Case $idBtnSrtDub
+			_SaveSettings()
+			_SrtRunDubbing()
+
+		Case $idBtnSrtMix
+			_SaveSettings()
+			_SrtRunMixAndRemux()
 
 		Case $idBtnOpenOut
 			If Not FileExists($g_sOutputDir) Then DirCreate($g_sOutputDir)
@@ -420,6 +507,154 @@ WEnd
 ; =========================================================
 
 
+
+; =========================================================
+; ОКНО ГЛОБАЛЬНЫХ НАСТРОЕК (ПУТИ К GGUF-МОДЕЛЯМ)
+; =========================================================
+
+Func _AutoFindOmniMmproj($sOmniFile)
+	Local $sDir = StringRegExpReplace($sOmniFile, "\\[^\\]+$", "")
+	If $sDir = "" Or Not FileExists($sDir) Then Return ""
+	Local $aFiles = _FileListToArray($sDir, "*.gguf", $FLTA_FILES)
+	If @error Or Not IsArray($aFiles) Then Return ""
+
+	; 1. Сначала ищем точный mmproj с omni в имени
+	For $i = 1 To $aFiles[0]
+		Local $sLow = StringLower($aFiles[$i])
+		If StringInStr($sLow, "mmproj") > 0 And StringInStr($sLow, "omni") > 0 Then
+			Return $sDir & "\" & $aFiles[$i]
+		EndIf
+	Next
+	; 2. Иначе любой mmproj в той же папке
+	For $i = 1 To $aFiles[0]
+		If StringInStr(StringLower($aFiles[$i]), "mmproj") > 0 Then
+			Return $sDir & "\" & $aFiles[$i]
+		EndIf
+	Next
+	Return ""
+EndFunc
+
+Func _OpenSettingsDialog()
+	GUISetState(@SW_DISABLE, $hGUI)
+	Local $hDlg = GUICreate("Настройки моделей (GGUF)", 720, 352, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
+	GUISetBkColor($g_iClrSandBg, $hDlg)
+	GUISetFont(9, 400, 0, "Segoe UI")
+
+	Local $iY = 14
+	Local $idL1 = GUICtrlCreateLabel("Модель Drama 3 (.gguf) - озвучка книг и субтитров:", 14, $iY, 690, 18)
+	GUICtrlSetBkColor($idL1, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idL1, $g_iClrSandText)
+	Local $idEdDrama  = GUICtrlCreateInput($g_sDramaModel, 14, $iY + 18, 606, 22)
+	GUICtrlSetBkColor($idEdDrama, $g_iClrSandInput)
+	GUICtrlSetColor($idEdDrama, $g_iClrSandText)
+	Local $idBtDrama  = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
+
+	$iY += 54
+	Local $idL2 = GUICtrlCreateLabel("LLM-модель (.gguf) - тегирование книг, перевод и пред-озвучный фильтр (gemma-4-12B):", 14, $iY, 690, 18)
+	GUICtrlSetBkColor($idL2, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idL2, $g_iClrSandText)
+	Local $idEdLlm    = GUICtrlCreateInput($g_sLlmModel, 14, $iY + 18, 606, 22)
+	GUICtrlSetBkColor($idEdLlm, $g_iClrSandInput)
+	GUICtrlSetColor($idEdLlm, $g_iClrSandText)
+	Local $idBtLlm    = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
+
+	$iY += 54
+	Local $idL3 = GUICtrlCreateLabel("Модель Qwen2.5-Omni (.gguf) - анализ пола и эмоций по аудиодорожке видео:", 14, $iY, 690, 18)
+	GUICtrlSetBkColor($idL3, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idL3, $g_iClrSandText)
+	Local $idEdOmni   = GUICtrlCreateInput($g_sOmniModel, 14, $iY + 18, 606, 22)
+	GUICtrlSetBkColor($idEdOmni, $g_iClrSandInput)
+	GUICtrlSetColor($idEdOmni, $g_iClrSandText)
+	Local $idBtOmni   = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
+
+	$iY += 54
+	Local $idL4 = GUICtrlCreateLabel("Проектор mmproj для Qwen2.5-Omni (.gguf) - автоподхват рядом с Omni (можно изменить вручную):", 14, $iY, 690, 18)
+	GUICtrlSetBkColor($idL4, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idL4, $g_iClrSandText)
+	Local $idEdMmproj = GUICtrlCreateInput($g_sOmniMmproj, 14, $iY + 18, 606, 22)
+	GUICtrlSetBkColor($idEdMmproj, $g_iClrSandInput)
+	GUICtrlSetColor($idEdMmproj, $g_iClrSandText)
+	Local $idBtMmproj = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
+
+	$iY += 54
+	Local $idL5 = GUICtrlCreateLabel("Модель CrispASR (.gguf) - автономное создание черновика .srt из видео (qwen3-asr):", 14, $iY, 690, 18)
+	GUICtrlSetBkColor($idL5, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idL5, $g_iClrSandText)
+	Local $idEdCrisp  = GUICtrlCreateInput($g_sCrispAsrModel, 14, $iY + 18, 606, 22)
+	GUICtrlSetBkColor($idEdCrisp, $g_iClrSandInput)
+	GUICtrlSetColor($idEdCrisp, $g_iClrSandText)
+	Local $idBtCrisp  = GUICtrlCreateButton("Обзор...", 626, $iY + 17, 80, 24)
+
+	Local $idBtSave   = GUICtrlCreateButton("Сохранить", 498, 306, 102, 32)
+	Local $idBtCancel = GUICtrlCreateButton("Отмена",    606, 306, 100, 32)
+
+	Local $aBtns[7] = [$idBtDrama, $idBtLlm, $idBtOmni, $idBtMmproj, $idBtCrisp, $idBtSave, $idBtCancel]
+	For $b = 0 To 6
+		GUICtrlSetBkColor($aBtns[$b], $g_iClrSandBtn)
+		GUICtrlSetColor($aBtns[$b], $g_iClrSandText)
+		GUICtrlSetFont($aBtns[$b], 9, 600, 0, "Segoe UI")
+	Next
+	GUICtrlSetFont($idBtSave, 9, 700, 0, "Segoe UI")
+
+	GUISetState(@SW_SHOW, $hDlg)
+
+	While 1
+		Switch GUIGetMsg()
+			Case $GUI_EVENT_CLOSE, $idBtCancel
+				ExitLoop
+
+			Case $idBtDrama
+				Local $sCur = StringStripWS(GUICtrlRead($idEdDrama), 3)
+				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
+				Local $sF = FileOpenDialog("Выберите модель Drama 3 (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
+				If Not @error And $sF <> "" Then GUICtrlSetData($idEdDrama, $sF)
+
+			Case $idBtLlm
+				Local $sCur = StringStripWS(GUICtrlRead($idEdLlm), 3)
+				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
+				Local $sF = FileOpenDialog("Выберите LLM-модель (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
+				If Not @error And $sF <> "" Then GUICtrlSetData($idEdLlm, $sF)
+
+			Case $idBtOmni
+				Local $sCur = StringStripWS(GUICtrlRead($idEdOmni), 3)
+				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
+				Local $sF = FileOpenDialog("Выберите модель Qwen2.5-Omni (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
+				If Not @error And $sF <> "" Then
+					GUICtrlSetData($idEdOmni, $sF)
+					Local $sAutoMm = _AutoFindOmniMmproj($sF)
+					If $sAutoMm <> "" Then GUICtrlSetData($idEdMmproj, $sAutoMm)
+				EndIf
+
+			Case $idBtMmproj
+				Local $sCur = StringStripWS(GUICtrlRead($idEdMmproj), 3)
+				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
+				Local $sF = FileOpenDialog("Выберите проектор mmproj (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
+				If Not @error And $sF <> "" Then GUICtrlSetData($idEdMmproj, $sF)
+
+			Case $idBtCrisp
+				Local $sCur = StringStripWS(GUICtrlRead($idEdCrisp), 3)
+				Local $sDir = ($sCur <> "" And FileExists($sCur)) ? StringRegExpReplace($sCur, "\\[^\\]+$", "") : (FileExists($g_sModelsDir) ? $g_sModelsDir : $g_sBaseDir)
+				Local $sF = FileOpenDialog("Выберите модель CrispASR (.gguf)", $sDir, "GGUF модели (*.gguf)|Все файлы (*.*)", 1, "", $hDlg)
+				If Not @error And $sF <> "" Then GUICtrlSetData($idEdCrisp, $sF)
+
+			Case $idBtSave
+				$g_sDramaModel    = StringStripWS(GUICtrlRead($idEdDrama), 3)
+				$g_sLlmModel      = StringStripWS(GUICtrlRead($idEdLlm), 3)
+				$g_sOmniModel     = StringStripWS(GUICtrlRead($idEdOmni), 3)
+				$g_sOmniMmproj    = StringStripWS(GUICtrlRead($idEdMmproj), 3)
+				$g_sCrispAsrModel = StringStripWS(GUICtrlRead($idEdCrisp), 3)
+				_SaveSettings()
+				_Log("Настройки моделей сохранены в settings.ini ([Models]).")
+				ExitLoop
+		EndSwitch
+	WEnd
+
+	GUIDelete($hDlg)
+	GUISetState(@SW_ENABLE, $hGUI)
+	WinActivate($hGUI)
+EndFunc
+
 ; =========================================================
 ; ОКНО ПРОСМОТРА И ВЫБОРА ПРОЕКТОВ
 ; =========================================================
@@ -431,9 +666,10 @@ Func _CountFiles($sDir, $sMask)
 	Return $aList[0]
 EndFunc
 
-Func _FillProjectsList($idLV, $sOutBase, ByRef $aProjPaths)
+Func _FillProjectsList($idLV, $sOutBase, ByRef $aProjPaths, ByRef $aProjTypes)
 	_GUICtrlListView_DeleteAllItems($idLV)
 	Dim $aProjPaths[0]
+	Dim $aProjTypes[0]
 
 	If Not FileExists($sOutBase) Then Return
 	Local $aDirs = _FileListToArray($sOutBase, "*", $FLTA_FOLDERS)
@@ -441,29 +677,45 @@ Func _FillProjectsList($idLV, $sOutBase, ByRef $aProjPaths)
 
 	For $i = 1 To $aDirs[0]
 		Local $sDir = $sOutBase & "\" & $aDirs[$i]
-		Local $sIni = $sDir & "\project.ini"
-		If Not FileExists($sIni) Then ContinueLoop
+		Local $sBookIni = $sDir & "\project.ini"
+		Local $sSrtIni  = $sDir & "\srt_project.ini"
 
-		Local $sTitle  = IniRead($sIni, "Project", "OriginalTitle", $aDirs[$i])
-		Local $iTotal  = Number(IniRead($sIni, "Project", "TotalChunks", "0"))
-		Local $iChunks = _CountFiles($sDir & "\chunks", "*.txt")
-		If $iTotal = 0 Then $iTotal = $iChunks
+		If FileExists($sBookIni) Then
+			Local $sTitle  = IniRead($sBookIni, "Project", "OriginalTitle", $aDirs[$i])
+			Local $iTotal  = Number(IniRead($sBookIni, "Project", "TotalChunks", "0"))
+			Local $iChunks = _CountFiles($sDir & "\chunks", "*.txt")
+			If $iTotal = 0 Then $iTotal = $iChunks
 
-		Local $iTagged = _CountFiles($sDir & "\tagged", "*.txt")
-		Local $iWav    = _CountFiles($sDir & "\wav", "*.wav")
-		Local $iMp3    = _CountFiles($sDir & "\mp3", "*.mp3")
+			Local $iTagged = _CountFiles($sDir & "\tagged", "*.txt")
+			Local $iWav    = _CountFiles($sDir & "\wav", "*.wav")
+			Local $iMp3    = _CountFiles($sDir & "\mp3", "*.mp3")
 
-		Local $sVoice  = IniRead($sIni, "Engine", "Voice", "-")
-		Local $sVMale  = IniRead($sIni, "Engine", "VoiceMale", "Нет")
-		Local $sVFem   = IniRead($sIni, "Engine", "VoiceFemale", "Нет")
-		Local $iExtra  = 0
-		If $sVMale <> "" And $sVMale <> "Нет" And $sVMale <> $sVoice Then $iExtra += 1
-		If $sVFem  <> "" And $sVFem  <> "Нет" And $sVFem  <> $sVoice Then $iExtra += 1
-		If $iExtra > 0 Then $sVoice &= " (+" & $iExtra & ")"
+			Local $sVoice  = IniRead($sBookIni, "Engine", "Voice", "-")
+			Local $sVMale  = IniRead($sBookIni, "Engine", "VoiceMale", "Нет")
+			Local $sVFem   = IniRead($sBookIni, "Engine", "VoiceFemale", "Нет")
+			Local $iExtra  = 0
+			If $sVMale <> "" And $sVMale <> "Нет" And $sVMale <> $sVoice Then $iExtra += 1
+			If $sVFem  <> "" And $sVFem  <> "Нет" And $sVFem  <> $sVoice Then $iExtra += 1
+			If $iExtra > 0 Then $sVoice &= " (+" & $iExtra & ")"
 
-		Local $sRow = $sTitle & "|" & $iTagged & "/" & $iTotal & "|" & $iWav & "/" & $iTotal & "|" & $iMp3 & "|" & $sVoice & "|" & $aDirs[$i]
-		GUICtrlCreateListViewItem($sRow, $idLV)
-		_ArrayAdd($aProjPaths, $sDir)
+			Local $sRow = $sTitle & "|" & $iTagged & "/" & $iTotal & "|" & $iWav & "/" & $iTotal & "|" & $iMp3 & "|" & $sVoice & "|" & $aDirs[$i]
+			GUICtrlCreateListViewItem($sRow, $idLV)
+			_ArrayAdd($aProjPaths, $sDir)
+			_ArrayAdd($aProjTypes, "BOOK")
+		ElseIf FileExists($sSrtIni) Or (StringLeft(StringLower($aDirs[$i]), 4) = "srt_" And (FileExists($sDir & "\omni_cache.tsv") Or FileExists($sDir & "\wav") Or FileExists($sDir & "\dub_track.wav") Or _CountFiles($sDir, "trans_*.tsv") > 0)) Then
+			Local $sSrtTitle = IniRead($sSrtIni, "SRT", "Title", StringTrimLeft($aDirs[$i], (StringLeft(StringLower($aDirs[$i]), 4) = "srt_") ? 4 : 0))
+			Local $iSrtWav   = _CountFiles($sDir & "\wav", "srt_*.wav")
+			Local $sHasOmni  = FileExists($sDir & "\omni_cache.tsv") ? "Omni" : "-"
+			Local $sOutMark  = FileExists($sDir & "\dub_track.wav") ? "WAV" : "-"
+			Local $sRuVid    = IniRead($sSrtIni, "SRT", "MixedVideo", "")
+			If $sRuVid <> "" And FileExists($sRuVid) Then $sOutMark = "_ru"
+			Local $sSrtLang  = IniRead($sSrtIni, "SRT", "Lang", "Русский")
+
+			Local $sRowS = "[SRT] " & $sSrtTitle & "|" & $sHasOmni & "|" & $iSrtWav & " WAV|" & $sOutMark & "|" & $sSrtLang & "|" & $aDirs[$i]
+			GUICtrlCreateListViewItem($sRowS, $idLV)
+			_ArrayAdd($aProjPaths, $sDir)
+			_ArrayAdd($aProjTypes, "SRT")
+		EndIf
 	Next
 EndFunc
 
@@ -471,30 +723,42 @@ Func _OpenProjectsDialog()
 	Local $sOutBase = $g_sOutputDir
 
 	GUISetState(@SW_DISABLE, $hGUI)
-	Local $hDlg = GUICreate("Проекты аудиокниг", 740, 380, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	Local $hDlg = GUICreate("Проекты (книги и [SRT])", 740, 380, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
 	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
+	GUISetBkColor($g_iClrSandBg, $hDlg)
 	GUISetFont(9, 400, 0, "Segoe UI")
 
-	GUICtrlCreateLabel("Папка проектов: " & $sOutBase, 12, 10, 716, 18)
+	Local $idLblOut = GUICtrlCreateLabel("Папка проектов: " & $sOutBase, 12, 10, 716, 18)
+	GUICtrlSetBkColor($idLblOut, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idLblOut, $g_iClrSandText)
 
-	Local $idLV = GUICtrlCreateListView("Название книги|Теги|Озвучка (WAV)|MP3|Диктор|Папка", 12, 32, 716, 296, _
+	Local $idLV = GUICtrlCreateListView("Проект|Теги / Omni|Озвучка (WAV)|Итог|Диктор / Язык|Папка", 12, 32, 716, 296, _
 			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS))
+	GUICtrlSetBkColor($idLV, $g_iClrSandInput)
+	GUICtrlSetColor($idLV, $g_iClrSandText)
 	_GUICtrlListView_SetExtendedListViewStyle($idLV, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES))
 	_GUICtrlListView_SetColumnWidth($idLV, 0, 240)
-	_GUICtrlListView_SetColumnWidth($idLV, 1, 75)
+	_GUICtrlListView_SetColumnWidth($idLV, 1, 78)
 	_GUICtrlListView_SetColumnWidth($idLV, 2, 100)
-	_GUICtrlListView_SetColumnWidth($idLV, 3, 45)
-	_GUICtrlListView_SetColumnWidth($idLV, 4, 105)
+	_GUICtrlListView_SetColumnWidth($idLV, 3, 46)
+	_GUICtrlListView_SetColumnWidth($idLV, 4, 102)
 	_GUICtrlListView_SetColumnWidth($idLV, 5, 130)
 
 	Local $idBtnLoad    = GUICtrlCreateButton("Загрузить проект", 12, 338, 150, 30)
 	Local $idBtnFolder  = GUICtrlCreateButton("Открыть папку", 170, 338, 120, 30)
 	Local $idBtnRefresh = GUICtrlCreateButton("Обновить", 298, 338, 96, 30)
 	Local $idBtnClose   = GUICtrlCreateButton("Закрыть", 632, 338, 96, 30)
+	Local $aPBtns[4] = [$idBtnLoad, $idBtnFolder, $idBtnRefresh, $idBtnClose]
+	For $b = 0 To 3
+		GUICtrlSetBkColor($aPBtns[$b], $g_iClrSandBtn)
+		GUICtrlSetColor($aPBtns[$b], $g_iClrSandText)
+		GUICtrlSetFont($aPBtns[$b], 9, 600, 0, "Segoe UI")
+	Next
 	GUICtrlSetFont($idBtnLoad, 9, 700, 0, "Segoe UI")
 
 	Local $aProjPaths[0]
-	_FillProjectsList($idLV, $sOutBase, $aProjPaths)
+	Local $aProjTypes[0]
+	_FillProjectsList($idLV, $sOutBase, $aProjPaths, $aProjTypes)
 
 	GUISetState(@SW_SHOW, $hDlg)
 
@@ -504,7 +768,7 @@ Func _OpenProjectsDialog()
 				ExitLoop
 
 			Case $idBtnRefresh
-				_FillProjectsList($idLV, $sOutBase, $aProjPaths)
+				_FillProjectsList($idLV, $sOutBase, $aProjPaths, $aProjTypes)
 
 			Case $idBtnFolder
 				Local $iSel = _GUICtrlListView_GetNextItem($idLV)
@@ -519,7 +783,36 @@ Func _OpenProjectsDialog()
 					ContinueLoop
 				EndIf
 
-				Local $sSelDir = $aProjPaths[$iSel]
+				Local $sSelDir  = $aProjPaths[$iSel]
+				Local $sSelType = $aProjTypes[$iSel]
+
+				If $sSelType = "SRT" Then
+					Local $sSIni = $sSelDir & "\srt_project.ini"
+					Local $sSTitle = IniRead($sSIni, "SRT", "Title", StringRegExpReplace($sSelDir, "^.*\\", ""))
+					Local $sTrSrt  = IniRead($sSIni, "SRT", "TranslatedSrt", "")
+					Local $sSrcSrt = IniRead($sSIni, "SRT", "SourceSrt", "")
+					Local $sVid    = IniRead($sSIni, "SRT", "VideoFile", "")
+					Local $sLang   = IniRead($sSIni, "SRT", "Lang", "Русский")
+					Local $sAsrL   = IniRead($sSIni, "SRT", "AsrLang", "")
+
+					Local $sPickSrt = ($sTrSrt <> "" And FileExists($sTrSrt)) ? $sTrSrt : $sSrcSrt
+					If $sPickSrt = "" Then
+						Local $aFoundSrt = _FileListToArray($sSelDir, "*.srt", $FLTA_FILES)
+						If Not @error And $aFoundSrt[0] > 0 Then $sPickSrt = $sSelDir & "\" & $aFoundSrt[1]
+					EndIf
+
+					GUICtrlSetData($idInSrt, $sPickSrt)
+					GUICtrlSetData($idInVideo, $sVid)
+					If $sLang <> "" Then GUICtrlSetData($idCmbSrtLang, $sLang)
+					If $sAsrL <> "" Then $g_sSrtAsrLang = $sAsrL
+
+					Local $iSWav = _CountFiles($sSelDir & "\wav", "srt_*.wav")
+					_SaveSettings()
+					_Log("[SRT] Загружен проект: " & $sSTitle & " (" & $sSelDir & ")")
+					GUICtrlSetData($idLblStatus, "[SRT] Проект загружен: " & $sSTitle & " (WAV: " & $iSWav & ")")
+					ExitLoop
+				EndIf
+
 				Local $sIni    = $sSelDir & "\project.ini"
 				Local $sTitle  = IniRead($sIni, "Project", "OriginalTitle", "")
 
@@ -529,12 +822,10 @@ Func _OpenProjectsDialog()
 				_SetSplitControlsLocked(True)
 				$g_bSkipDone = (IniRead($g_sIniFile, "Stages", "Skip", "1") = "1")
 
-				; Восстанавливаем голоса, модель и сэмплирование из project.ini
 				Local $sPModel  = IniRead($sIni, "Engine", "Model", "")
 				Local $sPVoice  = IniRead($sIni, "Engine", "Voice", "")
 				Local $sPVMale  = IniRead($sIni, "Engine", "VoiceMale", "Нет")
 				Local $sPVFem   = IniRead($sIni, "Engine", "VoiceFemale", "Нет")
-				Local $sPPrompt = IniRead($sIni, "Engine", "Prompt", "")
 				Local $sPVram   = IniRead($sIni, "Engine", "VramProfile", "")
 				Local $sPTemp   = IniRead($sIni, "Sampling", "Temp", "")
 				Local $sPTopP   = IniRead($sIni, "Sampling", "TopP", "")
@@ -542,12 +833,11 @@ Func _OpenProjectsDialog()
 
 				If $sPModel <> "" Then
 					If Not FileExists($sPModel) And FileExists($g_sModelsDir & "\" & $sPModel) Then $sPModel = $g_sModelsDir & "\" & $sPModel
-					GUICtrlSetData($idInModel, $sPModel)
+					$g_sDramaModel = $sPModel
 				EndIf
 				If $sPVoice  <> "" Then GUICtrlSetData($idCmbVoiceAuthor, $sPVoice)
 				GUICtrlSetData($idCmbVoiceMale,   ($sPVMale <> "") ? $sPVMale : "Нет")
 				GUICtrlSetData($idCmbVoiceFemale, ($sPVFem  <> "") ? $sPVFem  : "Нет")
-				If $sPPrompt <> "" Then GUICtrlSetData($idCmbPrompt, $sPPrompt)
 				If $sPVram   <> "" Then GUICtrlSetData($idCmbVram,   $sPVram)
 				If $sPTemp   <> "" Then GUICtrlSetData($idInTemp,    $sPTemp)
 				If $sPTopP   <> "" Then GUICtrlSetData($idInTopP,    $sPTopP)
@@ -597,7 +887,13 @@ Func _SetActionButtonsState($bRunning)
 	GUICtrlSetState($idBtnQcRun,    $iMainState)
 	GUICtrlSetState($idBtnQcReport, $iMainState)
 	GUICtrlSetState($idBtnMp3,      $iMainState)
+	GUICtrlSetState($idBtnSettings, $iMainState)
 	GUICtrlSetState($idBtnProjects, $iMainState)
+	GUICtrlSetState($idBtnSrtTrans, $iMainState)
+	GUICtrlSetState($idBtnSrtFiles, $iMainState)
+	GUICtrlSetState($idBtnSrtAsr,   $iMainState)
+	GUICtrlSetState($idBtnSrtDub,   $iMainState)
+	GUICtrlSetState($idBtnSrtMix,   $iMainState)
 	GUICtrlSetState($idBtnStop,     $iStopState)
 EndFunc
 
@@ -779,24 +1075,6 @@ Func _ScanFolders()
 	GUICtrlSetData($idCmbVoiceMale,   "|" & $sOptList, "Нет")
 	GUICtrlSetData($idCmbVoiceFemale, "|" & $sOptList, "Нет")
 
-	; 2. Промпты (.txt в prompts\, исключая служебный character-map.txt)
-	Local $aPrompts = _FileListToArray($g_sPromptsDir, "*.txt", $FLTA_FILES)
-	Local $sPromptList = ""
-	Local $sDefPrompt = ""
-	If Not @error Then
-		For $i = 1 To $aPrompts[0]
-			If StringLower($aPrompts[$i]) = "character-map.txt" Then ContinueLoop
-			$sPromptList &= $aPrompts[$i] & "|"
-			If $sDefPrompt = "" Then $sDefPrompt = $aPrompts[$i]
-		Next
-	EndIf
-	If $sPromptList <> "" Then
-		$sPromptList = StringTrimRight($sPromptList, 1)
-	Else
-		$sPromptList = "(нет .txt в prompts\)"
-		$sDefPrompt = $sPromptList
-	EndIf
-	GUICtrlSetData($idCmbPrompt, "|" & $sPromptList, $sDefPrompt)
 EndFunc
 
 Func _CheckEnvironment()
@@ -900,6 +1178,14 @@ Func _GetEffectiveCpuLayers()
 	Return 24
 EndFunc
 
+Func _ResolveModelPathFromIni($sVal)
+	$sVal = StringStripWS($sVal, 3)
+	If $sVal <> "" And Not FileExists($sVal) And FileExists($g_sModelsDir & "\" & $sVal) Then
+		Return $g_sModelsDir & "\" & $sVal
+	EndIf
+	Return $sVal
+EndFunc
+
 Func _LoadSettings()
 	If Not FileExists($g_sIniFile) Then Return
 
@@ -915,11 +1201,25 @@ Func _LoadSettings()
 		If $sBook <> "" And StringLeft($sBook, 17) <> "[Проект загружен]" Then GUICtrlSetData($idInBook, $sBook)
 	EndIf
 
-	Local $sModel = IniRead($g_sIniFile, "Engine", "Model", "")
-	If $sModel <> "" Then
-		If Not FileExists($sModel) And FileExists($g_sModelsDir & "\" & $sModel) Then $sModel = $g_sModelsDir & "\" & $sModel
-		GUICtrlSetData($idInModel, $sModel)
-	EndIf
+	; Модели из секции [Models] с мягким фоллбэком на старые ключи
+	Local $sModel = IniRead($g_sIniFile, "Models", "Drama3", "")
+	If $sModel = "" Then $sModel = IniRead($g_sIniFile, "Engine", "Model", "")
+	If $sModel <> "" Then $g_sDramaModel = _ResolveModelPathFromIni($sModel)
+
+	Local $sLlmModel = IniRead($g_sIniFile, "Models", "Llm", "")
+	If $sLlmModel = "" Then $sLlmModel = IniRead($g_sIniFile, "Engine", "LlmModel", "")
+	If $sLlmModel <> "" Then $g_sLlmModel = _ResolveModelPathFromIni($sLlmModel)
+
+	Local $sOmniModel = IniRead($g_sIniFile, "Models", "Omni", "")
+	If $sOmniModel = "" Then $sOmniModel = IniRead($g_sIniFile, "SRT", "OmniModel", "")
+	If $sOmniModel <> "" Then $g_sOmniModel = _ResolveModelPathFromIni($sOmniModel)
+
+	Local $sOmniMm = IniRead($g_sIniFile, "Models", "OmniMmproj", "")
+	If $sOmniMm = "" Then $sOmniMm = IniRead($g_sIniFile, "SRT", "OmniMmproj", "")
+	If $sOmniMm <> "" Then $g_sOmniMmproj = _ResolveModelPathFromIni($sOmniMm)
+
+	Local $sCrispModel = IniRead($g_sIniFile, "Models", "CrispAsr", "")
+	If $sCrispModel <> "" Then $g_sCrispAsrModel = _ResolveModelPathFromIni($sCrispModel)
 
 	Local $sVoice = IniRead($g_sIniFile, "Engine", "Voice", "")
 	If $sVoice <> "" Then GUICtrlSetData($idCmbVoiceAuthor, $sVoice)
@@ -930,14 +1230,20 @@ Func _LoadSettings()
 	Local $sVFem = IniRead($g_sIniFile, "Engine", "VoiceFemale", "Нет")
 	GUICtrlSetData($idCmbVoiceFemale, ($sVFem <> "") ? $sVFem : "Нет")
 
-	Local $sPrompt = IniRead($g_sIniFile, "Engine", "Prompt", "")
-	If $sPrompt <> "" Then GUICtrlSetData($idCmbPrompt, $sPrompt)
-
 	Local $sVram = IniRead($g_sIniFile, "Engine", "VramProfile", "Авто")
 	GUICtrlSetData($idCmbVram, $sVram)
 
-	Local $sLlmModel = IniRead($g_sIniFile, "Engine", "LlmModel", "")
-	If $sLlmModel <> "" Then GUICtrlSetData($idInLlmModel, $sLlmModel)
+	Local $sSrtFile = IniRead($g_sIniFile, "SRT", "SrtFile", "")
+	If $sSrtFile <> "" Then GUICtrlSetData($idInSrt, $sSrtFile)
+
+	Local $sVidFile = IniRead($g_sIniFile, "SRT", "VideoFile", "")
+	If $sVidFile <> "" Then GUICtrlSetData($idInVideo, $sVidFile)
+
+	Local $sSrtLang = IniRead($g_sIniFile, "SRT", "Lang", "Русский")
+	If $sSrtLang <> "" Then GUICtrlSetData($idCmbSrtLang, $sSrtLang)
+
+	Local $sAsrL = StringStripWS(IniRead($g_sIniFile, "SRT", "AsrLang", $g_sSrtDefaultAsrLang), 3)
+	$g_sSrtAsrLang = ($sAsrL <> "") ? $sAsrL : $g_sSrtDefaultAsrLang
 
 	GUICtrlSetData($idInTemp,      IniRead($g_sIniFile, "Sampling", "Temp", "1.0"))
 	GUICtrlSetData($idInTopP,      IniRead($g_sIniFile, "Sampling", "TopP", "0.9"))
@@ -960,13 +1266,22 @@ Func _SaveSettings()
 	EndIf
 	IniWrite($g_sIniFile, "Paths", "ActiveProjDir", $g_sActiveProjDir)
 
-	IniWrite($g_sIniFile, "Engine", "Model",       GUICtrlRead($idInModel))
+	; Все пути к моделям в единой секции [Models]
+	IniWrite($g_sIniFile, "Models", "Drama3",     $g_sDramaModel)
+	IniWrite($g_sIniFile, "Models", "Llm",        $g_sLlmModel)
+	IniWrite($g_sIniFile, "Models", "Omni",       $g_sOmniModel)
+	IniWrite($g_sIniFile, "Models", "OmniMmproj", $g_sOmniMmproj)
+	IniWrite($g_sIniFile, "Models", "CrispAsr",   $g_sCrispAsrModel)
+
 	IniWrite($g_sIniFile, "Engine", "Voice",       GUICtrlRead($idCmbVoiceAuthor))
 	IniWrite($g_sIniFile, "Engine", "VoiceMale",   GUICtrlRead($idCmbVoiceMale))
 	IniWrite($g_sIniFile, "Engine", "VoiceFemale", GUICtrlRead($idCmbVoiceFemale))
-	IniWrite($g_sIniFile, "Engine", "Prompt",      GUICtrlRead($idCmbPrompt))
 	IniWrite($g_sIniFile, "Engine", "VramProfile", GUICtrlRead($idCmbVram))
-	IniWrite($g_sIniFile, "Engine", "LlmModel",    GUICtrlRead($idInLlmModel))
+
+	IniWrite($g_sIniFile, "SRT", "SrtFile",    StringStripWS(GUICtrlRead($idInSrt), 3))
+	IniWrite($g_sIniFile, "SRT", "VideoFile",  StringStripWS(GUICtrlRead($idInVideo), 3))
+	IniWrite($g_sIniFile, "SRT", "Lang",       StringStripWS(GUICtrlRead($idCmbSrtLang), 3))
+	IniWrite($g_sIniFile, "SRT", "AsrLang",    $g_sSrtAsrLang)
 
 	IniWrite($g_sIniFile, "Sampling", "Temp", GUICtrlRead($idInTemp))
 	IniWrite($g_sIniFile, "Sampling", "TopP", GUICtrlRead($idInTopP))
@@ -980,11 +1295,10 @@ EndFunc
 
 Func _SaveProjectEngineSettings($sProjDir)
 	Local $sProjIni = $sProjDir & "\project.ini"
-	IniWrite($sProjIni, "Engine", "Model",       GUICtrlRead($idInModel))
+	IniWrite($sProjIni, "Engine", "Model",       $g_sDramaModel)
 	IniWrite($sProjIni, "Engine", "Voice",       GUICtrlRead($idCmbVoiceAuthor))
 	IniWrite($sProjIni, "Engine", "VoiceMale",   GUICtrlRead($idCmbVoiceMale))
 	IniWrite($sProjIni, "Engine", "VoiceFemale", GUICtrlRead($idCmbVoiceFemale))
-	IniWrite($sProjIni, "Engine", "Prompt",      GUICtrlRead($idCmbPrompt))
 	IniWrite($sProjIni, "Engine", "VramProfile", GUICtrlRead($idCmbVram))
 	IniWrite($sProjIni, "Sampling", "Temp",      GUICtrlRead($idInTemp))
 	IniWrite($sProjIni, "Sampling", "TopP",      GUICtrlRead($idInTopP))
@@ -1115,9 +1429,9 @@ Func _RunCharMapOnlyPipeline()
 		Return
 	EndIf
 
-	Local $sModelPath = StringStripWS(GUICtrlRead($idInLlmModel), 3)
+	Local $sModelPath = StringStripWS($g_sLlmModel, 3)
 	If $sModelPath = "" Or Not FileExists($sModelPath) Then
-		_FinishPipeline("ОШИБКА: не выбрана или не найдена LLM-модель (.gguf).")
+		_FinishPipeline("ОШИБКА: не выбрана или не найдена LLM-модель (.gguf) - укажите путь в «Настройки...».")
 		Return
 	EndIf
 
@@ -1775,9 +2089,9 @@ Func _RunTaggingPipeline()
 		Return
 	EndIf
 
-	Local $sModelPath = StringStripWS(GUICtrlRead($idInLlmModel), 3)
+	Local $sModelPath = StringStripWS($g_sLlmModel, 3)
 	If $sModelPath = "" Or Not FileExists($sModelPath) Then
-		_FinishPipeline("ОШИБКА: не выбрана или не найдена LLM-модель (.gguf).")
+		_FinishPipeline("ОШИБКА: не выбрана или не найдена LLM-модель (.gguf) - укажите путь в «Настройки...».")
 		Return
 	EndIf
 
@@ -1922,7 +2236,7 @@ Func _RunTaggingPipeline()
 	EndIf
 
 	_PreventSleep(True)
-	_Log("Запрет сна системы включен. Запуск 3-проходного тегирования (v14).")
+	_Log("Запрет сна системы включен. Запуск 3-проходного тегирования (v15b).")
 
 	Local $iTotal = $aChunks[0]
 	Local $bSkipDone = $g_bSkipDone
@@ -3079,3 +3393,4 @@ EndFunc
 
 ; === Подключение библиотеки стабильных модулей ===
 #include "AudiobookCombine_lib.au3"
+#include "AudiobookCombine_srt.au3"

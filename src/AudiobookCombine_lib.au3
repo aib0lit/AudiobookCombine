@@ -1,5 +1,5 @@
 ﻿; =========================================================
-; AudiobookCombine v14 - Библиотека стабильных модулей
+; AudiobookCombine v15b - Библиотека стабильных модулей
 ; (GDI+, парсинг FB2/TXT, озвучка Drama 3, MP3, QC Whisper)
 ; Подключается через #include "AudiobookCombine_lib.au3"
 ; =========================================================
@@ -10,13 +10,29 @@ Func _InitBgCanvas()
 	Local $hSrc = _GDIPlus_ImageLoadFromFile($g_sImgBg)
 	If @error Or $hSrc = 0 Then Return
 
-	$g_hBgBitmap960 = _GDIPlus_BitmapCreateFromScan0(960, 540)
+	$g_hBgBitmap960 = _GDIPlus_BitmapCreateFromScan0(960, 720)
 	Local $hGfx = _GDIPlus_ImageGetGraphicsContext($g_hBgBitmap960)
 	_GDIPlus_GraphicsSetInterpolationMode($hGfx, 7) ; HighQualityBicubic
-	_GDIPlus_GraphicsDrawImageRect($hGfx, $hSrc, 0, 0, 960, 540)
+	_GDIPlus_GraphicsDrawImageRect($hGfx, $hSrc, 0, 0, 960, 720)
+
+	; Аккуратная горизонтальная полоса-разделитель между книжным блоком и разделом SRT (y=336)
+	Local $hPenDark  = _GDIPlus_PenCreate(0xFFB4986C, 1)
+	Local $hPenLight = _GDIPlus_PenCreate(0xCCF7EFE0, 1)
+	_GDIPlus_GraphicsDrawLine($hGfx, 72, 336, 888, 336, $hPenDark)
+	_GDIPlus_GraphicsDrawLine($hGfx, 72, 337, 888, 337, $hPenLight)
+	_GDIPlus_PenDispose($hPenDark)
+	_GDIPlus_PenDispose($hPenLight)
 
 	_GDIPlus_GraphicsDispose($hGfx)
 	_GDIPlus_ImageDispose($hSrc)
+EndFunc
+
+Func _ApplyBgCanvasToPic($idPic)
+	If $g_hBgBitmap960 = 0 Then Return
+	Local $hHBitmap = _GDIPlus_BitmapCreateHBITMAPFromBitmap($g_hBgBitmap960)
+	If $hHBitmap = 0 Then Return
+	Local $hOld = _SendMessage(GUICtrlGetHandle($idPic), 0x0172, 0, $hHBitmap) ; STM_SETIMAGE, IMAGE_BITMAP
+	If $hOld Then _WinAPI_DeleteObject($hOld)
 EndFunc
 
 Func _SetPngOnPic($idPic, $sPngPath, $iX, $iY, $iW, $iH)
@@ -1219,9 +1235,9 @@ Func _GenerateWavBatch($sTextDir, $sWavDir, $bSkipDone)
 		Return False
 	EndIf
 
-	Local $sModelPath = StringStripWS(GUICtrlRead($idInModel), 3)
+	Local $sModelPath = StringStripWS($g_sDramaModel, 3)
 	If $sModelPath = "" Or Not FileExists($sModelPath) Then
-		_Log("ОШИБКА: не выбрана или не найдена модель .gguf")
+		_Log("ОШИБКА: не выбрана или не найдена модель Drama 3 (.gguf) - укажите путь в меню «Настройки...»")
 		Return False
 	EndIf
 
@@ -2195,15 +2211,22 @@ Func _OpenQcReportDialog()
 	GUISetState(@SW_DISABLE, $hGUI)
 	Local $hDlg = GUICreate("Разбор отчета QC - " & StringRegExpReplace($sProjDir, "^.*\\", ""), 860, 540, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
 	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
+	GUISetBkColor($g_iClrSandBg, $hDlg)
 	GUISetFont(9, 400, 0, "Segoe UI")
 
 	Local $idChkOnlySusp = GUICtrlCreateCheckbox("Только подозрительные (score 50+)", 12, 10, 240, 20)
+	GUICtrlSetBkColor($idChkOnlySusp, $g_iClrSandBg)
+	GUICtrlSetColor($idChkOnlySusp, $g_iClrSandText)
 	GUICtrlSetState($idChkOnlySusp, $GUI_CHECKED)
 	Local $idLblQcSum = GUICtrlCreateLabel("Всего: " & UBound($aRows) & "  |  BAD (80+): " & $iBadAll & "  |  REVIEW (50+): " & $iRevAll & "  |  OK: " & $iOkAll, 268, 12, 580, 18)
+	GUICtrlSetBkColor($idLblQcSum, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idLblQcSum, $g_iClrSandText)
 	GUICtrlSetFont($idLblQcSum, 9, 600, 0, "Segoe UI")
 
 	Local $idLV = GUICtrlCreateListView("Файл|Балл|Статус|Причины|Эталон / Whisper", 12, 36, 836, 256, _
 			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS))
+	GUICtrlSetBkColor($idLV, $g_iClrSandInput)
+	GUICtrlSetColor($idLV, $g_iClrSandText)
 	_GUICtrlListView_SetExtendedListViewStyle($idLV, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES))
 	_GUICtrlListView_SetColumnWidth($idLV, 0, 95)
 	_GUICtrlListView_SetColumnWidth($idLV, 1, 48)
@@ -2211,12 +2234,20 @@ Func _OpenQcReportDialog()
 	_GUICtrlListView_SetColumnWidth($idLV, 3, 165)
 	_GUICtrlListView_SetColumnWidth($idLV, 4, 434)
 
-	GUICtrlCreateLabel("Эталон (очищенный):", 12, 300, 412, 18)
+	Local $idLblRef = GUICtrlCreateLabel("Эталон (очищенный):", 12, 300, 412, 18)
+	GUICtrlSetBkColor($idLblRef, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idLblRef, $g_iClrSandText)
 	Local $idEditRef = GUICtrlCreateEdit("", 12, 320, 412, 164, BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
+	GUICtrlSetBkColor($idEditRef, $g_iClrSandInput)
+	GUICtrlSetColor($idEditRef, $g_iClrSandText)
 	GUICtrlSetFont($idEditRef, 9, 400, 0, "Segoe UI")
 
-	GUICtrlCreateLabel("Распознано Whisper:", 436, 300, 412, 18)
+	Local $idLblAsr = GUICtrlCreateLabel("Распознано Whisper:", 436, 300, 412, 18)
+	GUICtrlSetBkColor($idLblAsr, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idLblAsr, $g_iClrSandText)
 	Local $idEditAsr = GUICtrlCreateEdit("", 436, 320, 412, 164, BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
+	GUICtrlSetBkColor($idEditAsr, $g_iClrSandInput)
+	GUICtrlSetColor($idEditAsr, $g_iClrSandText)
 	GUICtrlSetFont($idEditAsr, 9, 400, 0, "Segoe UI")
 
 	Local $idBtnPlay    = GUICtrlCreateButton("Прослушать", 12, 496, 120, 32)
@@ -2224,6 +2255,13 @@ Func _OpenQcReportDialog()
 	Local $idBtnDelBad  = GUICtrlCreateButton("Удалить все BAD (80+)", 268, 496, 170, 32)
 	Local $idBtnOpenCsv = GUICtrlCreateButton("Открыть CSV", 446, 496, 110, 32)
 	Local $idBtnClose   = GUICtrlCreateButton("Закрыть", 752, 496, 96, 32)
+	Local $aQcBtns[5] = [$idBtnPlay, $idBtnDelOne, $idBtnDelBad, $idBtnOpenCsv, $idBtnClose]
+	For $b = 0 To 4
+		GUICtrlSetBkColor($aQcBtns[$b], $g_iClrSandBtn)
+		GUICtrlSetColor($aQcBtns[$b], $g_iClrSandText)
+		GUICtrlSetFont($aQcBtns[$b], 9, 600, 0, "Segoe UI")
+	Next
+	GUICtrlSetBkColor($idBtnDelBad, $g_iClrSandBtnStop)
 	GUICtrlSetFont($idBtnPlay, 9, 700, 0, "Segoe UI")
 
 	Local $aMapIdx[0]
