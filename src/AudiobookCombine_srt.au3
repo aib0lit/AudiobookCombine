@@ -51,7 +51,6 @@ Func _SrtBrowseVideo()
 	Local $sVidStem = StringRegExpReplace(StringRegExpReplace($sFile, "^.*\\", ""), "\.[^\.]+$", "")
 	Local $sCurSrt  = StringStripWS(GUICtrlRead($idInSrt), 3)
 
-	; Если текущий .srt не относится к новому видео — ищем подходящий рядом или очищаем поле
 	Local $bKeepCur = False
 	If $sCurSrt <> "" And FileExists($sCurSrt) Then
 		Local $sSrtDir  = StringRegExpReplace($sCurSrt, "\\[^\\]+$", "")
@@ -744,8 +743,8 @@ Func _SrtRunCreateAsr()
 	Local $sLangArg = ($sAsrLang <> "auto") ? (' -l ' & $sAsrLang) : ""
 	; Строго без -falign и без -am
 	Local $sAsrCmd = '"' & $g_sCrispAsrExe & '" --backend qwen3 -m "' & $g_sCrispAsrModel & '"' & _
-			' --vad -vm "' & $g_sCrispVadModel & '"' & $sLangArg & _
-			' -ml 50 -sp -osrt -of "' & $sOutPrefix & '" -v -f "' & $sTmpWav & '"'
+			' --vad -vm "' & $g_sCrispVadModel & '" -vt 0.55 -vspd 350 -vsd 350 -vmsd 8' & $sLangArg & _
+			' -sp -sow -osrt -of "' & $sOutPrefix & '" -v -f "' & $sTmpWav & '"'
 
 	_Log("[SRT-ASR] Запуск CrispASR (язык: " & $sAsrLang & "): " & $sAsrCmd)
 	GUICtrlSetData($idProgress, 20)
@@ -1057,12 +1056,45 @@ Func _SrtEnsureOmniAnalysis(ByRef $aBlocks, $sVideoPath, $sProjDir, ByRef $aMeta
 EndFunc
 
 Func _SrtRoleLabelFromMeta($sGen, $sEmo)
-	Local $sRole = ($sGen = "F") ? "Female speaker" : "Male speaker"
+	Local $sRole = ($sGen = "F") ? "F" : "M"
 	Local $sE = StringStripWS($sEmo, 3)
 	If $sE <> "" And StringLower($sE) <> "neutral" Then
-		$sRole &= ", tone: " & $sE
+		$sRole &= "|" & StringLower($sE)
 	EndIf
 	Return $sRole
+EndFunc
+
+Func _SrtLoadTranslatePrompt($sLangEng, $sLangSuffix)
+	Local $sDefault = _
+			"You are a professional subtitle translator and dubbing adapter for {{LANG}} voice-over." & @CRLF & @CRLF & _
+			"Input format:" & @CRLF & _
+			"Each numbered line starts with internal speaker metadata in square brackets: [M], [F], [M|shouting], [F|sad], etc." & @CRLF & _
+			"This bracketed tag is INTERNAL METADATA ONLY for grammatical gender agreement (verbs, adjectives, participles) and natural tone." & @CRLF & @CRLF & _
+			"Rules:" & @CRLF & _
+			"1. Translate 100% of every numbered line into natural, concise, spoken {{LANG}} suitable for voice-over timing. Remove filler words and keep phrasing tight without losing meaning or character names." & @CRLF & _
+			"2. Collapse 3 or more repeated exclamations or cheers into 1-2 natural words (e.g., ""Давай, давай, давай, давай!"" -> ""Давай, вперёд!""; ""Вперёд, вперёд, вперёд, вперёд!"" -> ""Вперёд!"")." & @CRLF & _
+			"3. {{YO_RULE}}" & @CRLF & _
+			"4. NEVER leave untranslated characters, Hangul, Kanji, Kana, or foreign words from the source language in the output; adapt or transliterate terms naturally into {{LANG}}." & @CRLF & _
+			"5. STRICTLY NEVER output speaker tags, brackets, gender labels, or emotion/tone words from metadata (NEVER write ""(кричит):"", ""(радостно):"", ""(грустно):"", ""[M|sad]"", ""Грустно, но..."", ""Устал, но..."", ""Кричит,"" unless the speaker literally says those words in the source)." & @CRLF & _
+			"6. If a line starts with a dialogue hyphen ""- "", keep ""- "" at the start." & @CRLF & _
+			"7. Preserve exact line numbering (1: ..., 2: ...) and exact line count. Output ONLY the translated numbered lines with no intro, notes, or markdown code blocks."
+
+	If Not FileExists($g_sSrtTransPromptFile) Then
+		DirCreate($g_sPromptsDir)
+		_WriteUtf8NoBom($g_sSrtTransPromptFile, $sDefault)
+		_Log("[SRT] Создан шаблон промпта перевода: " & $g_sSrtTransPromptFile)
+	EndIf
+
+	Local $sTpl = _ReadTextAutoEncoding($g_sSrtTransPromptFile)
+	If StringStripWS($sTpl, 3) = "" Then $sTpl = $sDefault
+
+	Local $sYoRule = ($sLangSuffix = "ru") _
+			? "ALWAYS use the Russian letter ""ё"" where appropriate (ещё, всё, идёт, её, тёмный, серьёзный, вперёд, etc.)." _
+			: "Use standard natural spelling and punctuation for " & $sLangEng & "."
+
+	$sTpl = StringReplace($sTpl, "{{LANG}}", $sLangEng)
+	$sTpl = StringReplace($sTpl, "{{YO_RULE}}", $sYoRule)
+	Return $sTpl
 EndFunc
 
 Func _SrtHasUntranslatedScript($sText, $sLangSuffix)
@@ -1074,7 +1106,11 @@ EndFunc
 
 Func _SrtSanitizeTranslatedLine($sLine, $sGenCode)
 	Local $sVal = StringStripWS($sLine, 3)
+	; Убираем возможную утечку метаданных [M|shouting]: / (Male speaker, tone: sad): / (кричит): / (радостно):
+	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?i)^\[\s*[MF](?:\s*\|[^\]]+)?\s*\]\s*:?\s*", ""), 3)
 	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?i)^\[?(?:fe)?male(?:\s+speaker)?(?:\s*,\s*tone\s*:\s*[^\]]+)?\]?\s*:?\s*", ""), 3)
+	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?iu)^\(\s*(?:кричит|радостно|грустно|восторженно|устал(?:о|а)?|зло(?:й|бно)?|испуганно|тихо|шёпотом|шепотом|спокойно|нервно|возбуждённо|возбужденно|сердито|с\s+усталостью|с\s+грустью)\s*\)\s*:?\s*", ""), 3)
+	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?iu)^\*\s*(?:кричит|радостно|грустно|восторженно|устало|зло|испуганно)\s*\*\s*:?\s*", ""), 3)
 	$sVal = StringReplace($sVal, ChrW(0x2014), "-")
 	$sVal = StringReplace($sVal, ChrW(0x2013), "-")
 	If $sGenCode = "F" Then
@@ -1225,13 +1261,7 @@ Func _SrtRunTranslate()
 		EndIf
 
 		Local $sYoRule = ($sLangSuffix = "ru") ? "ALWAYS use the Russian letter 'ё' where appropriate (ещё, всё, идёт, её, тёмный, серьёзный, etc.). " : ""
-		Local $sSysPrompt = "You are a professional subtitle translator for " & $sLangEng & " voiceover dubbing. " & _
-				"Translate 100% of every numbered line into natural, idiomatic, concise " & $sLangEng & " matching the speaker role/gender and tone in parentheses for grammatical agreement (verbs, adjectives, participles, nouns). " & _
-				$sYoRule & _
-				"NEVER leave untranslated characters, scripts, or foreign terms from the source language in the output; adapt terms naturally into " & $sLangEng & ". " & _
-				"NEVER include role labels, gender tags, or parentheses from the prompt in the output. " & _
-				"If a line starts with a dialogue hyphen '- ', keep '- ' at the start. " & _
-				"Keep exact line numbering (1: ..., 2: ...). Output ONLY the translated lines without comments."
+		Local $sSysPrompt = _SrtLoadTranslatePrompt($sLangEng, $sLangSuffix)
 
 		_PreventSleep(True)
 		Local $iBatchSz = ($g_iSrtTransBatch > 0) ? $g_iSrtTransBatch : 12
@@ -1272,7 +1302,7 @@ Func _SrtRunTranslate()
 						EndIf
 						Local $sRoleCtx = _SrtRoleLabelFromMeta($sGenCode, $sEmoCode)
 						If $sUserPayload <> "" Then $sUserPayload &= @LF
-						$sUserPayload &= $iLineNo & " (" & $sRoleCtx & "): " & $sSubL
+						$sUserPayload &= $iLineNo & " [" & $sRoleCtx & "]: " & $sSubL
 						Local $iM = UBound($aLineMap)
 						ReDim $aLineMap[$iM + 1][3]
 						$aLineMap[$iM][0] = $iBlk
@@ -1289,7 +1319,7 @@ Func _SrtRunTranslate()
 					EndIf
 					Local $sRoleCtx = _SrtRoleLabelFromMeta($sGenCode, $sEmoCode)
 					If $sUserPayload <> "" Then $sUserPayload &= @LF
-					$sUserPayload &= $iLineNo & " (" & $sRoleCtx & "): " & $sOne
+					$sUserPayload &= $iLineNo & " [" & $sRoleCtx & "]: " & $sOne
 					Local $iM = UBound($aLineMap)
 					ReDim $aLineMap[$iM + 1][3]
 					$aLineMap[$iM][0] = $iBlk
@@ -1310,6 +1340,7 @@ Func _SrtRunTranslate()
 			For $k = 0 To $iLineNo - 1
 				$aParsed[$k] = ""
 			Next
+			Local $iParsedCnt = 0
 			If $sResp <> "" Then
 				Local $aRL = StringSplit(StringReplace(StringReplace($sResp, @CRLF, @LF), @CR, @LF), @LF, 2)
 				For $r = 0 To UBound($aRL) - 1
@@ -1330,10 +1361,42 @@ Func _SrtRunTranslate()
 										$sVal)
 								If $sFix <> "" Then $sVal = _SrtSanitizeTranslatedLine($sFix, $sGenForRow)
 							EndIf
+							If $sVal <> "" And $aParsed[$iNum] = "" Then $iParsedCnt += 1
 							$aParsed[$iNum] = $sVal
 						EndIf
 					EndIf
 				Next
+			EndIf
+
+			; Авто-повтор пачки, если LLM вернула ответ не по формату (распарсено меньше половины строк)
+			If Not $g_bStopRequested And $iLineNo >= 4 And $iParsedCnt < Ceiling($iLineNo / 2) Then
+				_Log("[SRT] Пачка " & ($b + 1) & ": распарсено " & $iParsedCnt & "/" & $iLineNo & " -> повторный запрос...")
+				Local $sRetryResp = _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserPayload)
+				If Not $g_bStopRequested And $sRetryResp <> "" Then
+					Local $aRL2 = StringSplit(StringReplace(StringReplace($sRetryResp, @CRLF, @LF), @CR, @LF), @LF, 2)
+					For $r = 0 To UBound($aRL2) - 1
+						Local $aRM2 = StringRegExp($aRL2[$r], "^\s*(\d+)\s*[:\.\)]\s*(.+)$", 1)
+						If Not @error And IsArray($aRM2) Then
+							Local $iNum2 = Int($aRM2[0]) - 1
+							If $iNum2 >= 0 And $iNum2 < $iLineNo And $aParsed[$iNum2] = "" Then
+								Local $sGen2 = "M"
+								Local $iBlk2 = $aLineMap[$iNum2][0]
+								Local $iSub2 = $aLineMap[$iNum2][1]
+								If $bHasMeta And $iBlk2 < $iMetaRows Then
+									$sGen2 = ($iSub2 = 0) ? $aMeta[$iBlk2][0] : $aMeta[$iBlk2][2]
+								EndIf
+								Local $sVal2 = _SrtSanitizeTranslatedLine($aRM2[1], $sGen2)
+								If _SrtHasUntranslatedScript($sVal2, $sLangSuffix) Then
+									Local $sFix2 = _SrtLlmTranslateBatchRequest( _
+											"Translate this single line 100% into " & $sLangEng & " with no untranslated characters or scripts. " & $sYoRule & "Reply ONLY with the translated text.", _
+											$sVal2)
+									If $sFix2 <> "" Then $sVal2 = _SrtSanitizeTranslatedLine($sFix2, $sGen2)
+								EndIf
+								$aParsed[$iNum2] = $sVal2
+							EndIf
+						EndIf
+					Next
+				EndIf
 			EndIf
 
 			Local $hTC = FileOpen($sTransCache, 1 + 256)
@@ -2548,11 +2611,12 @@ Func _SrtRunMixAndRemux()
 
 	Local $fWetMix = 1.0 - $g_fSrtDuckLevel
 	Local $iRelMs  = Int($g_fSrtDuckHoldSec * 1000)
-	Local $sFc = '[1:a]asplit=2[dub_sc][dub_mix];' & _
+	Local $sDelayFilter = ($g_iSrtVoiceoverDelayMs > 0) ? ("adelay=" & $g_iSrtVoiceoverDelayMs & ":all=1,") : ""
+	Local $sFc = '[1:a]' & $sDelayFilter & 'asplit=2[dub_sc][dub_mix];' & _
 			'[0:a][dub_sc]sidechaincompress=threshold=0.015:ratio=6:attack=25:release=' & $iRelMs & ':makeup=1:mix=' & StringFormat("%.2f", $fWetMix) & '[orig_duck];' & _
 			'[orig_duck][dub_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=' & StringFormat("%.2f", $g_fSrtLimiterLimit) & ':attack=5:release=50[mixout]'
 
-	_Log("[SRT-Mix] Дакинг оригинала до " & Round($g_fSrtDuckLevel * 100) & "% (удержание " & $iRelMs & " мс) + лимитер (" & $g_fSrtLimiterLimit & ")...")
+	_Log("[SRT-Mix] Дакинг оригинала до " & Round($g_fSrtDuckLevel * 100) & "% (удержание " & $iRelMs & " мс, сдвиг озвучки +" & $g_iSrtVoiceoverDelayMs & " мс) + лимитер (" & $g_fSrtLimiterLimit & ")...")
 	Local $sCmdMix = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -i "' & $sTmpOrigNorm & '" -i "' & $sTmpDubNorm & '" -filter_complex "' & $sFc & '" -map "[mixout]" -c:a aac -b:a 256k -ar 48000 -ac 2 "' & $sTmpMixM4a & '"'
 	_SrtRunFfmpegWithStop($sCmdMix, "Сведение (3/4): дакинг, микс и лимитер...")
 	If $g_bStopRequested Or Not FileExists($sTmpMixM4a) Or FileGetSize($sTmpMixM4a) < 1000 Then

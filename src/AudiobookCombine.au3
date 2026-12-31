@@ -49,6 +49,7 @@ Global Const $g_sPass1PromptFile   = $g_sPromptsDir & "\pass1_normalize.txt"
 Global Const $g_sPass2PromptFile   = $g_sPromptsDir & "\pass2_roles.txt"
 Global Const $g_sPass3PromptFile   = $g_sPromptsDir & "\pass3_emotions.txt"
 Global Const $g_sEmotionsFile      = $g_sPromptsDir & "\emotions.txt"
+Global Const $g_sSrtTransPromptFile = $g_sPromptsDir & "\srt_translate.txt"
 Global Const $g_iQcSuspThreshold   = 30
 Global Const $g_sOutputDir         = $g_sBaseDir & "\output"
 Global Const $g_sIniFile           = $g_sBaseDir & "\settings.ini"
@@ -104,6 +105,7 @@ Global Const $g_fSrtLimiterLimit   = 0.95
 Global Const $g_iSrtNonLatinMaxDel = 4
 Global Const $g_sSrtOutSuffix      = "_ru"
 Global Const $g_iSrtTimingGapMs    = 25
+Global Const $g_iSrtVoiceoverDelayMs = 250 ; Задержка русской озвучки (мс) для закадрового эффекта (0 = отключить)
 Global Const $g_sSrtDefaultAsrLang = "en"
 
 _EnsureDirs()
