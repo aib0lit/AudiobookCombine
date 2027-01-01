@@ -1,8 +1,3 @@
-
-
-https://github.com/user-attachments/assets/0abd9edf-6ace-4230-a745-9dea8d7017cb
-
-
 # Аудиокнижный комбайн v16 (Fish Audio Drama 3 + SRT)
 
 > [!IMPORTANT]
@@ -16,6 +11,8 @@ https://github.com/user-attachments/assets/0abd9edf-6ace-4230-a745-9dea8d7017cb
 ## Примеры озвучки
 
 Готовые фрагменты озвучки, полученные через комбайн:
+
+https://github.com/user-attachments/assets/0abd9edf-6ace-4230-a745-9dea8d7017cb
 
 https://github.com/user-attachments/assets/f7605dca-0f2f-47fd-9e06-2aae83c65509
 
