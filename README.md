@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 ## Быстродействие
 На RTX 4060 Ti с 16 ГБ VRAM (средняя книга на 900-1200 частей) создание карты персонажей занимает несколько минут, а 3-проходное тегирование: первый шаг - 80-100 минут, второй и третий шаги - около получаса каждый, . Озвучка идёт примерно 1:1 по времени (около минуты на минутную часть, иногда до двух минут при частых переключениях голосов). Процесс можно в любой момент остановить кнопкой **СТОП** и продолжить с того же места.
 
-В контуре видео/SRT анализ 800+ реплик через `onnxruntime` занимает ~6-15 минут, перевод ~5-10 минут, а озвучка от получаса до трёх часов в зависимости от плотности речи в видео. Чекпоинты и кэши (`omni_cache.tsv`, `glossary.txt`, `trans_<lang>.tsv`, `pron_cache.tsv`) позволяют безопасно останавливать и перезапускать любой этап.
+В контуре видео/SRT анализ 800+ реплик через `onnxruntime` занимает ~2-5 минут, перевод ~5-10 минут, а озвучка от получаса до трёх часов в зависимости от плотности речи в видео. Чекпоинты и кэши (`omni_cache.tsv`, `glossary.txt`, `trans_<lang>.tsv`, `pron_cache.tsv`) позволяют безопасно останавливать и перезапускать любой этап.
 
 ## Необходимые компоненты и модели
 В [релизах репозитория](https://github.com/aib0lit/AudiobookCombine/releases) лежит полная сборка с системными промптами, встроенной справкой, примерами, 9 демо-голосами и бинарниками. В [последнем релизе](https://github.com/aib0lit/AudiobookCombine/releases/latest) лежат обновлённые файлы, которые нужно скопировать поверх основной папки с заменой. Модели `.gguf` скачиваются автоматически через `models\download.ini` либо вручную:
@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 - **7-Zip (`7za.exe`):** [7-zip.org](https://www.7-zip.org/download.html) *(7-Zip Extra: standalone console version)*
 - **onnxruntime (`Bin\onnx\onnx_analyze.exe`):** локальная утилита для быстрого определения пола и эмоций по оригинальному звуку на CPU (модели `gender.onnx` и `emotion.onnx` лежат в той же папке)
 
-### Модели (`.gguf` в папку `models\` или в любую папку без русских букв в пути)
+### Модели (`.gguf` в папку `models\` или в любую папку без русских букв в пути) (Начиная с версии 16 скрипт умеет сам скачивать модели)
 - **Fish Audio Drama 3 (GGUF):** [Jmica/Drama-3-GGUF](https://huggingface.co/Jmica/Drama-3-GGUF) *(рекомендуется `fish-audio-drama-3-q8_0.gguf` или `drama-3-backbone-8bit-experts-Q4_K_S.gguf`)*
 - **LLM для тегирования, перевода и авто-лечения:** [unsloth/gemma-4-12b-it-GGUF](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF) *(профиль 8 ГБ VRAM - `gemma-4-12B-it-QAT-Q4_0.gguf`, 16 ГБ и выше - `Q6_K` / `Q8_0`)*
 - **CrispASR / Qwen3-ASR (опционально, для кнопки «Создать SRT»):** GGUF-модель для `crispasr.exe` (`--backend qwen3`) - [qwen3-asr-1.7b-q8_0.gguf](https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF/blob/main/qwen3-asr-1.7b-q8_0.gguf)
