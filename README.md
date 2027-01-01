@@ -1,3 +1,8 @@
+
+
+https://github.com/user-attachments/assets/0abd9edf-6ace-4230-a745-9dea8d7017cb
+
+
 # Аудиокнижный комбайн v16 (Fish Audio Drama 3 + SRT)
 
 > [!IMPORTANT]
