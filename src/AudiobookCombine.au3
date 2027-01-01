@@ -21,6 +21,7 @@
 #include <AutoItConstants.au3>
 #include <GDIPlus.au3>
 #include <WinAPI.au3>
+#include <StructureConstants.au3>
 
 Opt("GUIOnEventMode", 0)
 OnAutoItExitRegister("_OnExitCleanup")
@@ -113,6 +114,55 @@ Global $g_iSrtVoiceoverDelayMs     = 250  ; Читается из settings.ini (
 Global Const $g_sSrtDefaultAsrLang   = "en"
 Global Const $g_iSrtRetransMaxRetries = 2    ; лимит авто-доперевода строк без кириллицы
 Global Const $g_iSrtMinorOverMs       = 150  ; порог мелкого шума перехлёста (мс)
+
+; === Глобальные переменные боковой панели предпросмотра SRT ===
+Global $g_hPrevGUI            = 0
+Global $g_hPrevLV             = 0
+Global $g_bPrevBusy           = False
+Global $g_bPrevSyncingPos     = False
+Global $g_bPrevHooksReg       = False
+Global $g_iPrevMpvPid         = 0
+Global $g_sPrevMpvPipe        = ""
+Global $g_bPrevUseMpv         = False
+Global $g_sPrevLoadedVideo    = ""
+Global $g_iPrevVidCh          = 2
+Global $g_hPrevFallbackBmp    = 0
+Global $idPrevVidHost         = 0
+Global $idPrevPicFallback     = 0
+Global $idPrevBtnMix          = 0
+Global $idPrevBtnOrig         = 0
+Global $idPrevBtnWav          = 0
+Global $idPrevBtnStop         = 0
+Global $idPrevLblInfo         = 0
+Global $idPrevLblIniInfo      = 0
+Global $idPrevEdErr           = 0
+Global $idPrevBtnErrRep       = 0
+Global $g_sPrevErrText        = ""
+Global $g_sPrevErrReportPath  = ""
+Global $idPrevCmbFilter       = 0
+Global $idPrevInJump          = 0
+Global $idPrevBtnJump         = 0
+Global $idPrevLblCount        = 0
+Global $idPrevLV              = 0
+Global $idPrevEdText          = 0
+Global $idPrevBtnSaveTxt      = 0
+Global $idPrevBtnGender       = 0
+Global $idPrevBtnClearTxt     = 0
+Global $idPrevBtnDelWav       = 0
+Global $g_sPrevSrtPath        = ""
+Global $g_sPrevVidPath        = ""
+Global $g_sPrevProjDir        = ""
+Global $g_sPrevWavDir         = ""
+Global $g_aPrevBlocks[0][6]
+Global $g_aPrevMeta[0][4]
+Global $g_aPrevRowMap[0]
+Global $g_iPrevCurBlk         = -1
+Global $g_iPrevPendingSelRow  = -1
+Global $g_bPrevPendingPlayMix = False
+Global $g_bPrevPlaying        = False
+Global $g_hPrevStopTimer      = 0
+Global $g_iPrevStopAfterMs    = 0
+Global $g_iPrevPingPong       = 0
 
 _EnsureDirs()
 _GDIPlus_Startup()
@@ -331,22 +381,22 @@ GUICtrlSetTip($idInVideo, "Видеофайл для анализа пола/э�
 GUICtrlSetTip($idBtnVideo, "Выбрать видеофайл вручную")
 
 ; Правая колонка (x=532..888, 2 ряда)
-_MakeLabel("Язык перевода:", $iRightX, $iSrtY, 150, 18)
-Global $idCmbSrtLang = GUICtrlCreateCombo("", $iRightX, $iSrtY + 18, 150, 24, BitOR($CBS_DROPDOWN, $WS_VSCROLL))
+_MakeLabel("Язык перевода:", $iRightX, $iSrtY, 112, 18)
+Global $idCmbSrtLang = GUICtrlCreateCombo("", $iRightX, $iSrtY + 18, 112, 24, BitOR($CBS_DROPDOWN, $WS_VSCROLL))
 GUICtrlSetData($idCmbSrtLang, "Русский|Татарский|Казахский|Грузинский|Армянский", "Русский")
 GUICtrlSetTip($idCmbSrtLang, "Выберите язык перевода из списка или впишите любой язык руками")
 
-Global $idBtnSrtTrans = GUICtrlCreateButton("Перевод", $iRightX + 156, $iSrtY + 6, 104, 36)
+Global $idBtnSrtTrans = GUICtrlCreateButton("Перевод", $iRightX + 118, $iSrtY + 6, 128, 36)
 GUICtrlSetBkColor($idBtnSrtTrans, $g_iClrSandBtn)
 GUICtrlSetColor($idBtnSrtTrans, $g_iClrSandText)
 GUICtrlSetFont($idBtnSrtTrans, 9, 700, 0, "Segoe UI")
 GUICtrlSetTip($idBtnSrtTrans, "Пакетный перевод .srt через локальную LLM с глоссарием, скользящим контекстом и словарной ёфикацией")
 
-Global $idBtnSrtFiles = GUICtrlCreateButton("Файлы " & ChrW(0x25BE), $iRightX + 266, $iSrtY + 6, 90, 36)
-GUICtrlSetBkColor($idBtnSrtFiles, $g_iClrSandBtn)
-GUICtrlSetColor($idBtnSrtFiles, $g_iClrSandText)
-GUICtrlSetFont($idBtnSrtFiles, 9, 600, 0, "Segoe UI")
-GUICtrlSetTip($idBtnSrtFiles, "Быстрый доступ: исходный .srt, переведённый .srt, таблица trans_<lang>.tsv и папка проекта")
+Global $idBtnSrtPreview = GUICtrlCreateButton("Превью " & ChrW(0x25B6), $iRightX + 252, $iSrtY + 6, 104, 36)
+GUICtrlSetBkColor($idBtnSrtPreview, $g_iClrSandBtn)
+GUICtrlSetColor($idBtnSrtPreview, $g_iClrSandText)
+GUICtrlSetFont($idBtnSrtPreview, 9, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtPreview, "Открыть/закрыть боковую панель предпросмотра видео (Bin\mpv.exe), прослушки WAV/дакинга и правки блоков")
 
 Global $idBtnSrtAsr = GUICtrlCreateButton("Создать SRT", $iRightX, $iSrtY + 54, 114, 36)
 GUICtrlSetBkColor($idBtnSrtAsr, $g_iClrSandBtn)
@@ -398,8 +448,19 @@ _CheckEnvironment()
 
 ; === Главный цикл ===
 While 1
-	Switch GUIGetMsg()
+	Local $aMsg = GUIGetMsg(1)
+	If $aMsg[0] = 0 Then
+		_Prev_Tick()
+		ContinueLoop
+	EndIf
+	If $g_hPrevGUI <> 0 And $aMsg[1] = $g_hPrevGUI Then
+		_Prev_HandleMsg($aMsg[0])
+		ContinueLoop
+	EndIf
+	If $aMsg[1] <> $hGUI Then ContinueLoop
+	Switch $aMsg[0]
 		Case $GUI_EVENT_CLOSE
+			_Prev_Close()
 			_PreventSleep(False)
 			_LlamaStop()
 			_SaveSettings()
@@ -441,8 +502,8 @@ While 1
 		Case $idBtnVideo
 			_SrtBrowseVideo()
 
-		Case $idBtnSrtFiles
-			_SrtShowFilesMenu()
+		Case $idBtnSrtPreview
+			_Prev_Toggle()
 
 		Case $idBtnSrtAsr
 			_SaveSettings()
@@ -570,7 +631,13 @@ Func _OpenSettingsDialog()
 	GUISetState(@SW_SHOW, $hDlg)
 
 	While 1
-		Switch GUIGetMsg()
+		Local $aMSet = GUIGetMsg(1)
+		If $aMSet[0] = 0 Then
+			_Prev_Tick()
+			ContinueLoop
+		EndIf
+		If $aMSet[1] <> $hDlg Then ContinueLoop
+		Switch $aMSet[0]
 			Case $GUI_EVENT_CLOSE, $idBtCancel
 				ExitLoop
 
@@ -715,7 +782,13 @@ Func _OpenProjectsDialog()
 	GUISetState(@SW_SHOW, $hDlg)
 
 	While 1
-		Switch GUIGetMsg()
+		Local $aMPrj = GUIGetMsg(1)
+		If $aMPrj[0] = 0 Then
+			_Prev_Tick()
+			ContinueLoop
+		EndIf
+		If $aMPrj[1] <> $hDlg Then ContinueLoop
+		Switch $aMPrj[0]
 			Case $GUI_EVENT_CLOSE, $idBtnClose
 				ExitLoop
 
@@ -762,6 +835,7 @@ Func _OpenProjectsDialog()
 					_SaveSettings()
 					_Log("[SRT] Загружен проект: " & $sSTitle & " (" & $sSelDir & ")")
 					GUICtrlSetData($idLblStatus, "[SRT] Проект загружен: " & $sSTitle & " (WAV: " & $iSWav & ")")
+					If $g_hPrevGUI <> 0 Then _Prev_ReloadProject()
 					ExitLoop
 				EndIf
 
@@ -818,6 +892,7 @@ EndFunc
 ; =========================================================
 
 Func _OnExitCleanup()
+	_Prev_ShutdownProcess()
 	SoundPlay("")
 	_PreventSleep(False)
 EndFunc
@@ -842,11 +917,11 @@ Func _SetActionButtonsState($bRunning)
 	GUICtrlSetState($idBtnSettings, $iMainState)
 	GUICtrlSetState($idBtnProjects, $iMainState)
 	GUICtrlSetState($idBtnSrtTrans, $iMainState)
-	GUICtrlSetState($idBtnSrtFiles, $iMainState)
 	GUICtrlSetState($idBtnSrtAsr,   $iMainState)
 	GUICtrlSetState($idBtnSrtDub,   $iMainState)
 	GUICtrlSetState($idBtnSrtMix,   $iMainState)
 	GUICtrlSetState($idBtnStop,     $iStopState)
+	_Prev_SetBusyMode($bRunning)
 EndFunc
 
 Func _ResolveCurrentProjectDir()
@@ -1413,17 +1488,26 @@ Func _LlamaStart(ByRef $sModelPath, $iReasoningBudget = 0)
 
 	Local $hTimer = TimerInit()
 	While TimerDiff($hTimer) < 90000
-		Switch GUIGetMsg()
-			Case $idBtnStop
-				$g_bStopRequested = True
-				_LlamaStop()
-				Return False
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				_LlamaStop()
-				_SaveSettings()
-				Exit
-		EndSwitch
+		Local $aM1 = GUIGetMsg(1)
+		_Prev_Tick()
+		If $g_hPrevGUI <> 0 And $aM1[1] = $g_hPrevGUI Then
+			_Prev_HandleMsg($aM1[0])
+		ElseIf $aM1[1] = $hGUI Then
+			Switch $aM1[0]
+				Case $idBtnStop
+					$g_bStopRequested = True
+					_LlamaStop()
+					Return False
+				Case $idBtnSrtPreview
+					_Prev_Toggle()
+				Case $GUI_EVENT_CLOSE
+					$g_bStopRequested = True
+					_Prev_Close()
+					_LlamaStop()
+					_SaveSettings()
+					Exit
+			EndSwitch
+		EndIf
 
 		If Not ProcessExists($g_iLlamaPid) Then
 			_Log("ОШИБКА: процесс llama-server.exe завершился во время загрузки модели. Подробности: " & $g_sLlamaLogFile)
@@ -3248,18 +3332,27 @@ Func _LlamaChatRequest($sSysPrompt, $sUserText, $fTemp = 0.4, $iMaxTokens = 1200
 
 	Local $hTimer = TimerInit()
 	While Not $oHttp.WaitForResponse(0.1)
-		Switch GUIGetMsg()
-			Case $idBtnStop
-				$g_bStopRequested = True
-				$oHttp.Abort()
-				Return ""
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				$oHttp.Abort()
-				_LlamaStop()
-				_SaveSettings()
-				Exit
-		EndSwitch
+		Local $aM2 = GUIGetMsg(1)
+		_Prev_Tick()
+		If $g_hPrevGUI <> 0 And $aM2[1] = $g_hPrevGUI Then
+			_Prev_HandleMsg($aM2[0])
+		ElseIf $aM2[1] = $hGUI Then
+			Switch $aM2[0]
+				Case $idBtnStop
+					$g_bStopRequested = True
+					$oHttp.Abort()
+					Return ""
+				Case $idBtnSrtPreview
+					_Prev_Toggle()
+				Case $GUI_EVENT_CLOSE
+					$g_bStopRequested = True
+					$oHttp.Abort()
+					_Prev_Close()
+					_LlamaStop()
+					_SaveSettings()
+					Exit
+			EndSwitch
+		EndIf
 
 		If TimerDiff($hTimer) > 180000 Then
 			$oHttp.Abort()
@@ -3498,3 +3591,4 @@ EndFunc
 ; === Подключение библиотеки стабильных модулей ===
 #include "AudiobookCombine_lib.au3"
 #include "AudiobookCombine_srt.au3"
+#include "AudiobookCombine_preview.au3"

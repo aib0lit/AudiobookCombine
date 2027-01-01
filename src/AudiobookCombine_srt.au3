@@ -35,6 +35,7 @@ Func _SrtBrowseSrt()
 	Local $sProjDir = _SrtGetProjDir($sFile, GUICtrlRead($idInVideo))
 	_SrtSaveProjectMeta($sProjDir, $sFile, "", GUICtrlRead($idInVideo), GUICtrlRead($idCmbSrtLang), "", "")
 	_SaveSettings()
+	If $g_hPrevGUI <> 0 Then _Prev_ReloadProject()
 EndFunc
 
 Func _SrtBrowseVideo()
@@ -80,6 +81,7 @@ Func _SrtBrowseVideo()
 	Local $sProjDir = _SrtGetProjDir($sSrtNow, $sFile)
 	_SrtSaveProjectMeta($sProjDir, $sSrtNow, "", $sFile, GUICtrlRead($idCmbSrtLang), "", "")
 	_SaveSettings()
+	If $g_hPrevGUI <> 0 Then _Prev_ReloadProject()
 EndFunc
 
 Func _SrtFindMatchingVideo($sSrtPath)
@@ -123,76 +125,13 @@ EndFunc
 Func _SrtShowFilesMenu()
 	Local $sSrtPath = StringStripWS(GUICtrlRead($idInSrt), 3)
 	Local $sVidPath = StringStripWS(GUICtrlRead($idInVideo), 3)
-	Local $sLangUi  = StringStripWS(GUICtrlRead($idCmbSrtLang), 3)
-	If $sLangUi = "" Then $sLangUi = "Русский"
-
-	Local $sLangSuffix = "", $sLangEng = ""
-	_SrtGetLangInfo($sLangUi, $sLangSuffix, $sLangEng)
-
 	Local $sProjDir = ""
-	If $sSrtPath <> "" Or $sVidPath <> "" Then
-		$sProjDir = _SrtGetProjDir($sSrtPath, $sVidPath)
+	If $sSrtPath <> "" Or $sVidPath <> "" Then $sProjDir = _SrtGetProjDir($sSrtPath, $sVidPath)
+	If $sProjDir <> "" And FileExists($sProjDir) Then
+		ShellExecute($sProjDir)
+	ElseIf $sSrtPath <> "" And FileExists($sSrtPath) Then
+		ShellExecute(StringRegExpReplace($sSrtPath, "\\[^\\]+$", ""))
 	EndIf
-
-	Local $sIni = ($sProjDir <> "") ? ($sProjDir & "\srt_project.ini") : ""
-	Local $sSrcSrt = ($sIni <> "" And FileExists($sIni)) ? IniRead($sIni, "SRT", "SourceSrt", "") : ""
-	Local $sTrSrt  = ($sIni <> "" And FileExists($sIni)) ? IniRead($sIni, "SRT", "TranslatedSrt", "") : ""
-
-	If $sSrcSrt = "" And $sSrtPath <> "" And FileExists($sSrtPath) Then $sSrcSrt = $sSrtPath
-	If $sTrSrt = "" And $sSrtPath <> "" Then
-		Local $sCandTr = StringRegExpReplace($sSrtPath, "(?i)\.srt$", "") & "_" & $sLangSuffix & ".srt"
-		If FileExists($sCandTr) Then $sTrSrt = $sCandTr
-	EndIf
-	Local $sTsvPath   = ($sProjDir <> "") ? ($sProjDir & "\trans_" & $sLangSuffix & ".tsv") : ""
-	Local $sGlossPath = ($sProjDir <> "") ? ($sProjDir & "\glossary.txt") : ""
-	Local $sPrefPath  = ($sProjDir <> "") ? ($sProjDir & "\preflight_report.txt") : ""
-
-	Local $aMenu = DllCall("user32.dll", "handle", "CreatePopupMenu")
-	If @error Or $aMenu[0] = 0 Then Return
-	Local $hMenu = $aMenu[0]
-
-	Local Const $MF_STRING = 0x0000
-	Local Const $MF_GRAYED = 0x0001
-	Local Const $MF_SEPARATOR = 0x0800
-
-	Local $iFlgSrc   = ($sSrcSrt <> "" And FileExists($sSrcSrt)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgTr    = ($sTrSrt <> "" And FileExists($sTrSrt)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgTsv   = ($sTsvPath <> "" And FileExists($sTsvPath)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgGloss = ($sGlossPath <> "" And FileExists($sGlossPath)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgPref  = ($sPrefPath <> "" And FileExists($sPrefPath)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgDir   = ($sProjDir <> "" And FileExists($sProjDir)) ? $MF_STRING : $MF_GRAYED
-
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgSrc,   "uint_ptr", 101, "wstr", "Исходный .srt")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgTr,    "uint_ptr", 102, "wstr", "Переведённый .srt")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgTsv,   "uint_ptr", 103, "wstr", "Таблица trans_" & $sLangSuffix & ".tsv")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgGloss, "uint_ptr", 105, "wstr", "Глоссарий (glossary.txt)")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgPref,  "uint_ptr", 106, "wstr", "Отчёт preflight_report.txt")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $MF_SEPARATOR, "uint_ptr", 0, "wstr", "")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgDir,   "uint_ptr", 104, "wstr", "Папка проекта SRT")
-
-	Local $tRect = _WinAPI_GetWindowRect(GUICtrlGetHandle($idBtnSrtFiles))
-	Local $iX = DllStructGetData($tRect, "Left")
-	Local $iY = DllStructGetData($tRect, "Bottom")
-
-	; TPM_RETURNCMD (0x0100) | TPM_LEFTALIGN (0x0000) | TPM_TOPALIGN (0x0000)
-	Local $aCmd = DllCall("user32.dll", "int", "TrackPopupMenu", "handle", $hMenu, "uint", 0x0100, "int", $iX, "int", $iY, "int", 0, "hwnd", $hGUI, "ptr", 0)
-	DllCall("user32.dll", "bool", "DestroyMenu", "handle", $hMenu)
-
-	If @error Or $aCmd[0] = 0 Then Return
-	Switch $aCmd[0]
-		Case 101
-			ShellExecute($sSrcSrt)
-		Case 102
-			ShellExecute($sTrSrt)
-		Case 103
-			ShellExecute($sTsvPath)
-		Case 104
-			ShellExecute($sProjDir)
-		Case 105
-			ShellExecute($sGlossPath)
-		Case 106
-			ShellExecute($sPrefPath)
-	EndSwitch
 EndFunc
 
 ; =========================================================
@@ -582,7 +521,13 @@ Func _SrtSelectAsrLangDialog($sDefaultLang = "en")
 
 	Local $sRes = ""
 	While 1
-		Switch GUIGetMsg()
+		Local $aMAsrD = GUIGetMsg(1)
+		If $aMAsrD[0] = 0 Then
+			_Prev_Tick()
+			ContinueLoop
+		EndIf
+		If $aMAsrD[1] <> $hDlg Then ContinueLoop
+		Switch $aMAsrD[0]
 			Case $GUI_EVENT_CLOSE, $idBtCancel
 				$sRes = ""
 				ExitLoop
@@ -850,19 +795,28 @@ Func _SrtRunCreateAsr()
 	Local $hTimer = TimerInit()
 	Local $iLastTick = TimerInit()
 	While ProcessExists($g_iRunningPid)
-		Switch GUIGetMsg()
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				_PreventSleep(False)
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				FileDelete($sTmpWav)
-				_SaveSettings()
-				Exit
-			Case $idBtnStop
-				$g_bStopRequested = True
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				ExitLoop
-		EndSwitch
+		Local $aMAsr = GUIGetMsg(1)
+		_Prev_Tick()
+		If $g_hPrevGUI <> 0 And $aMAsr[1] = $g_hPrevGUI Then
+			_Prev_HandleMsg($aMAsr[0])
+		ElseIf $aMAsr[1] = $hGUI Then
+			Switch $aMAsr[0]
+				Case $GUI_EVENT_CLOSE
+					$g_bStopRequested = True
+					_Prev_Close()
+					_PreventSleep(False)
+					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+					FileDelete($sTmpWav)
+					_SaveSettings()
+					Exit
+				Case $idBtnSrtPreview
+					_Prev_Toggle()
+				Case $idBtnStop
+					$g_bStopRequested = True
+					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+					ExitLoop
+			EndSwitch
+		EndIf
 
 		Local $sChunk = StdoutRead($g_iRunningPid)
 		If $sChunk <> "" Then
@@ -1412,18 +1366,27 @@ Func _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserText, $fTemp = 0.2, $iMaxTo
 
 	Local $hTimer = TimerInit()
 	While Not $oHttp.WaitForResponse(0.1)
-		Switch GUIGetMsg()
-			Case $idBtnStop
-				$g_bStopRequested = True
-				$oHttp.Abort()
-				Return ""
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				$oHttp.Abort()
-				_LlamaStop()
-				_SaveSettings()
-				Exit
-		EndSwitch
+		Local $aMTr = GUIGetMsg(1)
+		_Prev_Tick()
+		If $g_hPrevGUI <> 0 And $aMTr[1] = $g_hPrevGUI Then
+			_Prev_HandleMsg($aMTr[0])
+		ElseIf $aMTr[1] = $hGUI Then
+			Switch $aMTr[0]
+				Case $idBtnStop
+					$g_bStopRequested = True
+					$oHttp.Abort()
+					Return ""
+				Case $idBtnSrtPreview
+					_Prev_Toggle()
+				Case $GUI_EVENT_CLOSE
+					$g_bStopRequested = True
+					$oHttp.Abort()
+					_Prev_Close()
+					_LlamaStop()
+					_SaveSettings()
+					Exit
+			EndSwitch
+		EndIf
 		If TimerDiff($hTimer) > 180000 Then
 			$oHttp.Abort()
 			_Log("[SRT] ОШИБКА: таймаут ответа LLM (180 сек).")
@@ -2573,8 +2536,11 @@ Func _SrtPreflightSyncCheck(ByRef $aBlocks, $sSrtPath, $sWavDir, $sProjDir, $sLa
 	Return True
 EndFunc
 
-Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec)
+Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec, ByRef $iFirstBlkOut, ByRef $sChainNumsOut, ByRef $sStopRepOut)
 	$iOutConsec = 0
+	$iFirstBlkOut = -1
+	$sChainNumsOut = ""
+	$sStopRepOut = ""
 	Local $iN = UBound($aBlocks)
 	Local $aValid[0]
 	For $i = 0 To $iN - 1
@@ -2585,6 +2551,8 @@ Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec
 
 	Local $iEffStart = 0
 	Local $iConsec = 0
+	Local $iChainFirst = -1
+	Local $sChainNums = ""
 	Local $sChainLog = ""
 
 	For $k = 0 To $iCnt - 1
@@ -2606,6 +2574,8 @@ Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec
 
 		If $iMinMs > $iAvailMs And $k < $iCnt - 1 Then
 			$iConsec += 1
+			If $iConsec = 1 Then $iChainFirst = $iIdx
+			$sChainNums &= ($sChainNums <> "" ? ", " : "") & $aBlocks[$iIdx][0]
 			Local $iOverMs = ($iEffStart + $iMinMs) - $iNextStart
 			Local $sEntry = "Блок #" & $aBlocks[$iIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
 					"  Старт: " & _SrtMsToTime($iOrigStart) & " -> сдвинут на " & _SrtMsToTime($iEffStart) & @CRLF & _
@@ -2629,12 +2599,16 @@ Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec
 						"  4) Сохраните .srt и снова нажмите «ОЗВУЧИТЬ SRT»." & @CRLF & _
 						"============================================================" & @CRLF & @CRLF
 				_WriteUtf8NoBom($sStopRep, $sHdr & $sChainLog)
-				_Log("[SRT][RollingSync] СТОП! 3 сдвига подряд на " & $sWavName & " (Блок #" & $aBlocks[$iIdx][0] & "). Отчёт: " & $sStopRep)
-				ShellExecute($sStopRep)
+				$iFirstBlkOut = $iChainFirst
+				$sChainNumsOut = $sChainNums
+				$sStopRepOut = $sStopRep
+				_Log("[SRT][RollingSync] СТОП! 3 сдвига подряд (блоки " & $sChainNums & "). Отчёт: " & $sStopRep)
 				Return False
 			EndIf
 		Else
 			$iConsec = 0
+			$iChainFirst = -1
+			$sChainNums = ""
 			$sChainLog = ""
 			Local $iUsedMs = ($iDurMs > $iAvailMs) ? $iAvailMs : $iDurMs
 			$iEffStart = $iEffStart + $iUsedMs
@@ -2845,26 +2819,37 @@ Func _SrtRunDubbing()
 
 		Local $sBuf = ""
 		Local $bRollingStop = False
+		Local $iRollFirstBlk = -1, $sRollChainNums = "", $sRollStopRep = ""
+		_Prev_ClearSyncError("Идёт озвучка SRT...")
 		Local $iAlreadyDone = $iValidBlocks - $iToGen
 		Local $hTtsTimer = TimerInit()
 		Local $iLastCheck = TimerInit()
 		_UpdateProgressTimer($hTtsTimer, 0, $iToGen)
 
 		While ProcessExists($g_iRunningPid)
-			Switch GUIGetMsg()
-				Case $GUI_EVENT_CLOSE
-					$g_bStopRequested = True
-					_PreventSleep(False)
-					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-					_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $g_sFfmpegExe, False)
-					DirRemove($sSeqOutDir, 1)
-					_SaveSettings()
-					Exit
-				Case $idBtnStop
-					$g_bStopRequested = True
-					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-					ExitLoop
-			EndSwitch
+			Local $aMDub = GUIGetMsg(1)
+			_Prev_Tick()
+			If $g_hPrevGUI <> 0 And $aMDub[1] = $g_hPrevGUI Then
+				_Prev_HandleMsg($aMDub[0])
+			ElseIf $aMDub[1] = $hGUI Then
+				Switch $aMDub[0]
+					Case $GUI_EVENT_CLOSE
+						$g_bStopRequested = True
+						_Prev_Close()
+						_PreventSleep(False)
+						RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+						_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $g_sFfmpegExe, False)
+						DirRemove($sSeqOutDir, 1)
+						_SaveSettings()
+						Exit
+					Case $idBtnSrtPreview
+						_Prev_Toggle()
+					Case $idBtnStop
+						$g_bStopRequested = True
+						RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+						ExitLoop
+				EndSwitch
+			EndIf
 
 			Local $sChunk = StdoutRead($g_iRunningPid)
 			If $sChunk <> "" Then
@@ -2884,7 +2869,7 @@ Func _SrtRunDubbing()
 				$iLastCheck = TimerInit()
 				_FlushCompletedSeqChunks($sSeqOutDir, $sWavDir, $aPlan, $g_sFfmpegExe, False)
 				Local $iLiveConsec = 0
-				If Not _SrtRollingSyncCheck($aBlocks, $sWavDir, $sProjDir, $iLiveConsec) Then
+				If Not _SrtRollingSyncCheck($aBlocks, $sWavDir, $sProjDir, $iLiveConsec, $iRollFirstBlk, $sRollChainNums, $sRollStopRep) Then
 					$g_bStopRequested = True
 					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
 					$bRollingStop = True
@@ -2911,11 +2896,13 @@ Func _SrtRunDubbing()
 		DirRemove($sSeqOutDir, 1)
 
 		If $bRollingStop Then
-			_FinishPipeline("[SRT] ОСТАНОВКА СИНХРОНИЗАЦИИ (3 сдвига подряд). См. sync_stop_report.txt.")
+			_FinishPipeline("[SRT] ОСТАНОВКА СИНХРОНИЗАЦИИ (3 сдвига подряд): блоки " & $sRollChainNums)
+			_Prev_ShowSyncError($iRollFirstBlk, $sRollChainNums, $sRollStopRep)
 			Return
 		EndIf
 		If $g_bStopRequested Then
 			_FinishPipeline("[SRT] Озвучка остановлена пользователем. Готовые WAV сохранены в " & $sWavDir)
+			If $g_hPrevGUI <> 0 Then _Prev_ReloadProject()
 			Return
 		EndIf
 	Else
@@ -2963,6 +2950,8 @@ Func _SrtSyncAndAssembleTrack(ByRef $aBlocks, $sWavDir, $sSyncDir, $sProjDir, $s
 	Local $iTotalSpedUp = 0
 	Local $fMaxTempoUsed = 1.0
 	Local $sShiftChainReport = ""
+	Local $iFirstShiftBlkIdx = -1
+	Local $sShiftChainNums = ""
 	Local $sAllShiftsLog = ""
 
 	For $k = 0 To $iCnt - 1
@@ -3008,6 +2997,8 @@ Func _SrtSyncAndAssembleTrack(ByRef $aBlocks, $sWavDir, $sSyncDir, $sProjDir, $s
 
 		If $bShiftedNext Then
 			$iConsecShifts += 1
+			If $iConsecShifts = 1 Then $iFirstShiftBlkIdx = $iBlkIdx
+			$sShiftChainNums &= ($sShiftChainNums <> "" ? ", " : "") & $aBlocks[$iBlkIdx][0]
 			$iTotalShifts += 1
 			Local $iOverflowMs = ($iEffStart + $iAdjMs) - $iNextStartMs
 			Local $sWavName = StringRegExpReplace($aItems[$k][3], "^.*\\", "")
@@ -3032,17 +3023,15 @@ Func _SrtSyncAndAssembleTrack(ByRef $aBlocks, $sWavDir, $sSyncDir, $sProjDir, $s
 						"  4) Сохраните .srt и снова нажмите «ОЗВУЧИТЬ SRT»." & @CRLF & _
 						"============================================================" & @CRLF & @CRLF
 				_WriteUtf8NoBom($sStopReport, $sHeader & $sShiftChainReport)
-				_Log("[SRT] СТОП СИНХРОНИЗАЦИИ: " & $g_iSrtMaxConsecShift & " сдвига подряд (блок #" & $aBlocks[$iBlkIdx][0] & "). Отчет: " & $sStopReport)
-				ShellExecute($sStopReport)
-				MsgBox(48, "Остановка синхронизации SRT", _
-						"Синхронизация остановлена: " & $g_iSrtMaxConsecShift & " сдвига реплик подряд (потолок atempo = " & $g_fSrtMaxAtempo & ")." & @CRLF & _
-						"Проблемное место около блока #" & $aBlocks[$iBlkIdx][0] & " (" & _SrtMsToTime($iStartMs) & ")." & @CRLF & @CRLF & _
-						"Подробный отчет открыт: " & $sStopReport, 0, $hGUI)
-				_FinishPipeline("[SRT] Синхронизация остановлена (3 сдвига подряд). См. sync_stop_report.txt")
+				_Log("[SRT] СТОП СИНХРОНИЗАЦИИ: " & $g_iSrtMaxConsecShift & " сдвига подряд (блоки " & $sShiftChainNums & "). Отчет: " & $sStopReport)
+				_FinishPipeline("[SRT] Синхронизация остановлена (3 сдвига подряд): блоки " & $sShiftChainNums)
+				_Prev_ShowSyncError($iFirstShiftBlkIdx, $sShiftChainNums, $sStopReport)
 				Return
 			EndIf
 		Else
 			$iConsecShifts = 0
+			$iFirstShiftBlkIdx = -1
+			$sShiftChainNums = ""
 			$sShiftChainReport = ""
 		EndIf
 	Next
@@ -3121,6 +3110,8 @@ Func _SrtSyncAndAssembleTrack(ByRef $aBlocks, $sWavDir, $sSyncDir, $sProjDir, $s
 
 	GUICtrlSetData($idProgress, 100)
 	_FinishPipeline("[SRT] Озвучка и синхронизация завершены! Дорожка: " & $sOutWav & " (для сведения нажмите «Свести _ru»).")
+	_Prev_ClearSyncError("Синхронизация: ошибок нет")
+	If $g_hPrevGUI <> 0 Then _Prev_ReloadProject()
 EndFunc
 
 ; =========================================================
@@ -3134,19 +3125,28 @@ Func _SrtRunFfmpegWithStop($sCmd, $sStatusMsg)
 
 	Local $sOut = ""
 	While ProcessExists($g_iRunningPid)
-		Switch GUIGetMsg()
-			Case $GUI_EVENT_CLOSE
-				$g_bStopRequested = True
-				_PreventSleep(False)
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				_SaveSettings()
-				Exit
-			Case $idBtnStop
-				$g_bStopRequested = True
-				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
-				$g_iRunningPid = 0
-				Return SetError(2, 0, "")
-		EndSwitch
+		Local $aMFf = GUIGetMsg(1)
+		_Prev_Tick()
+		If $g_hPrevGUI <> 0 And $aMFf[1] = $g_hPrevGUI Then
+			_Prev_HandleMsg($aMFf[0])
+		ElseIf $aMFf[1] = $hGUI Then
+			Switch $aMFf[0]
+				Case $GUI_EVENT_CLOSE
+					$g_bStopRequested = True
+					_Prev_Close()
+					_PreventSleep(False)
+					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+					_SaveSettings()
+					Exit
+				Case $idBtnSrtPreview
+					_Prev_Toggle()
+				Case $idBtnStop
+					$g_bStopRequested = True
+					RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+					$g_iRunningPid = 0
+					Return SetError(2, 0, "")
+			EndSwitch
+		EndIf
 		$sOut &= StdoutRead($g_iRunningPid)
 		Sleep(25)
 	WEnd
@@ -3269,7 +3269,7 @@ Func _SrtRunMixAndRemux()
 	Local $sDelayFilter = ($g_iSrtVoiceoverDelayMs > 0) ? ("adelay=" & $g_iSrtVoiceoverDelayMs & ":all=1,") : ""
 	Local $sFc = '[1:a]' & $sDelayFilter & 'asplit=2[dub_sc][dub_mix];' & _
 			'[0:a][dub_sc]sidechaincompress=threshold=0.015:ratio=6:attack=25:release=' & $iRelMs & ':makeup=1:mix=' & StringFormat("%.2f", $fWetMix) & '[orig_duck];' & _
-			'[orig_duck][dub_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=' & StringFormat("%.2f", $g_fSrtLimiterLimit) & ':attack=5:release=50[mixout]'
+			'[orig_duck][dub_mix]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=' & StringFormat("%.2f", $g_fSrtLimiterLimit) & ':attack=5:release=50[mixout]'
 
 	_Log("[SRT-Mix] Дакинг оригинала до " & Round($g_fSrtDuckLevel * 100) & "% (удержание " & $iRelMs & " мс, сдвиг озвучки +" & $g_iSrtVoiceoverDelayMs & " мс) + лимитер (" & $g_fSrtLimiterLimit & ")...")
 	Local $sCmdMix = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -i "' & $sTmpOrigNorm & '" -i "' & $sTmpDubNorm & '" -filter_complex "' & $sFc & '" -map "[mixout]" -c:a aac -b:a 256k -ar 48000 -ac 2 "' & $sTmpMixM4a & '"'
