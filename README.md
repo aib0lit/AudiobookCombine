@@ -70,7 +70,7 @@ https://github.com/user-attachments/assets/d71c367b-9208-4d78-a529-c3b12d8b90b4
 В контуре видео/SRT анализ 800+ реплик через `onnxruntime` занимает ~2-5 минут, перевод ~5-10 минут, а озвучка от получаса до трёх часов в зависимости от плотности речи в видео. Чекпоинты и кэши (`omni_cache.tsv`, `glossary.txt`, `trans_<lang>.tsv`, `pron_cache.tsv`) позволяют безопасно останавливать и перезапускать любой этап.
 
 ## Необходимые компоненты и модели
-В [релизах репозитория](https://github.com/aib0lit/AudiobookCombine/releases) лежит полная сборка с системными промптами, встроенной справкой, примерами, 9 демо-голосами и бинарниками. В [последнем релизе](https://github.com/aib0lit/AudiobookCombine/releases/latest) лежат обновлённые файлы, которые нужно скопировать поверх основной папки с заменой. Модели `.gguf` скачиваются автоматически через `models\download.ini` либо вручную:
+В [релизах репозитория](https://github.com/aib0lit/AudiobookCombine/releases) лежит полная сборка с системными промптами, встроенной справкой, примерами, 9 демо-голосами и бинарниками. В [последнем релизе](https://github.com/aib0lit/AudiobookCombine/releases/latest) со словом update в названии лежат обновлённые файлы, которые нужно скопировать поверх основной папки с заменой. Модели `.gguf` скачиваются автоматически через `models\download.ini` либо вручную:
 
 ### Движки и утилиты (все они уже лежат в папке `Bin\`)
 - **audio.cpp (`audiocpp_cli.exe` + CUDA `.dll`):** [0xShug0/audio.cpp (Releases)](https://github.com/0xShug0/audio.cpp/releases)
