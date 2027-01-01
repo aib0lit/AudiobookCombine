@@ -2,7 +2,7 @@
 
 Локальная полностью портабельная программа с графическим интерфейсом для озвучки художественных книг (`.fb2`, `.fb2.zip`, `.txt`) и полного цикла дубляжа видео по субтитрам (`.srt`) на базе модели **Fish Audio Drama 3**, локальной LLM через **llama.cpp**, **gemma-4-12B-it-QAT-Q4_0**, **onnxruntime** и **CrispASR**. Не нужно устанавливать Python или какие-то зависимости — всё работает из папки, достаточно скачать нужные `.gguf` модели.
 
-<img width="962" height="753" alt="screenshot" src="https://github.com/user-attachments/assets/3679a46a-edea-47f3-87b0-784da33c9d2e" />
+<img width="962" height="753" alt="screenshot" src="https://github.com/user-attachments/assets/2146a6ae-1491-49ab-a43a-a047d26f67c4" />
 
 ## Примеры озвучки
 
