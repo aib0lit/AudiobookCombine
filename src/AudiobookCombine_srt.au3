@@ -1,5 +1,5 @@
 ﻿; =========================================================
-; AudiobookCombine v15b - Модуль субтитров (.srt), ASR, фильтрации, озвучки и сведения
+; AudiobookCombine v16 - Модуль субтитров (.srt), ASR, фильтрации, озвучки и сведения
 ; - Автономное создание .srt через CrispASR + Silero VAD (без -falign / -am)
 ; - Пост-чек таймингов, зацикливаний и контроль trans_<lang>.tsv
 ; - Анализ пола и эмоций через Qwen2.5-Omni + mmproj (безъякорный промпт)
@@ -7,7 +7,7 @@
 ; - Пред-озвучный фильтр на лету (pron_cache.tsv, правило 4 симв., .srt не меняется)
 ; - Двуголосая озвучка Drama 3 с режиссёрскими тегами (без male, дефис до [...])
 ; - Синхронизация (atempo <= 1.4, стоп после 3 сдвигов) -> dub_track.wav
-; - Сведение (даунмикс 5.1/7.1, 2-pass LUFS, дакинг 30% / 0.5с, лимитер) + ремукс _ru
+; - Сведение (даунмикс 5.1/7.1, 2-pass LUFS, дакинг/задержка из settings.ini, лимитер) + ремукс _ru + субтитры
 ; Подключается через #include "AudiobookCombine_srt.au3"
 ; =========================================================
 #include-once
@@ -143,7 +143,9 @@ Func _SrtShowFilesMenu()
 		Local $sCandTr = StringRegExpReplace($sSrtPath, "(?i)\.srt$", "") & "_" & $sLangSuffix & ".srt"
 		If FileExists($sCandTr) Then $sTrSrt = $sCandTr
 	EndIf
-	Local $sTsvPath = ($sProjDir <> "") ? ($sProjDir & "\trans_" & $sLangSuffix & ".tsv") : ""
+	Local $sTsvPath   = ($sProjDir <> "") ? ($sProjDir & "\trans_" & $sLangSuffix & ".tsv") : ""
+	Local $sGlossPath = ($sProjDir <> "") ? ($sProjDir & "\glossary.txt") : ""
+	Local $sPrefPath  = ($sProjDir <> "") ? ($sProjDir & "\preflight_report.txt") : ""
 
 	Local $aMenu = DllCall("user32.dll", "handle", "CreatePopupMenu")
 	If @error Or $aMenu[0] = 0 Then Return
@@ -153,16 +155,20 @@ Func _SrtShowFilesMenu()
 	Local Const $MF_GRAYED = 0x0001
 	Local Const $MF_SEPARATOR = 0x0800
 
-	Local $iFlgSrc = ($sSrcSrt <> "" And FileExists($sSrcSrt)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgTr  = ($sTrSrt <> "" And FileExists($sTrSrt)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgTsv = ($sTsvPath <> "" And FileExists($sTsvPath)) ? $MF_STRING : $MF_GRAYED
-	Local $iFlgDir = ($sProjDir <> "" And FileExists($sProjDir)) ? $MF_STRING : $MF_GRAYED
+	Local $iFlgSrc   = ($sSrcSrt <> "" And FileExists($sSrcSrt)) ? $MF_STRING : $MF_GRAYED
+	Local $iFlgTr    = ($sTrSrt <> "" And FileExists($sTrSrt)) ? $MF_STRING : $MF_GRAYED
+	Local $iFlgTsv   = ($sTsvPath <> "" And FileExists($sTsvPath)) ? $MF_STRING : $MF_GRAYED
+	Local $iFlgGloss = ($sGlossPath <> "" And FileExists($sGlossPath)) ? $MF_STRING : $MF_GRAYED
+	Local $iFlgPref  = ($sPrefPath <> "" And FileExists($sPrefPath)) ? $MF_STRING : $MF_GRAYED
+	Local $iFlgDir   = ($sProjDir <> "" And FileExists($sProjDir)) ? $MF_STRING : $MF_GRAYED
 
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgSrc, "uint_ptr", 101, "wstr", "Исходный .srt")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgTr,  "uint_ptr", 102, "wstr", "Переведённый .srt")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgTsv, "uint_ptr", 103, "wstr", "Таблица trans_" & $sLangSuffix & ".tsv")
+	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgSrc,   "uint_ptr", 101, "wstr", "Исходный .srt")
+	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgTr,    "uint_ptr", 102, "wstr", "Переведённый .srt")
+	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgTsv,   "uint_ptr", 103, "wstr", "Таблица trans_" & $sLangSuffix & ".tsv")
+	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgGloss, "uint_ptr", 105, "wstr", "Глоссарий (glossary.txt)")
+	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgPref,  "uint_ptr", 106, "wstr", "Отчёт preflight_report.txt")
 	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $MF_SEPARATOR, "uint_ptr", 0, "wstr", "")
-	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgDir, "uint_ptr", 104, "wstr", "Папка проекта SRT")
+	DllCall("user32.dll", "bool", "AppendMenuW", "handle", $hMenu, "uint", $iFlgDir,   "uint_ptr", 104, "wstr", "Папка проекта SRT")
 
 	Local $tRect = _WinAPI_GetWindowRect(GUICtrlGetHandle($idBtnSrtFiles))
 	Local $iX = DllStructGetData($tRect, "Left")
@@ -182,6 +188,10 @@ Func _SrtShowFilesMenu()
 			ShellExecute($sTsvPath)
 		Case 104
 			ShellExecute($sProjDir)
+		Case 105
+			ShellExecute($sGlossPath)
+		Case 106
+			ShellExecute($sPrefPath)
 	EndSwitch
 EndFunc
 
@@ -656,6 +666,83 @@ Func _SrtProbeAudioInfo($sVidPath, ByRef $iChannelsOut, ByRef $iAudioStreamsOut)
 	Return False
 EndFunc
 
+Func _SrtProbeSubtitleCount($sVidPath)
+	If FileExists($g_sFfprobeExe) Then
+		Local $sCmd = '"' & $g_sFfprobeExe & '" -v error -select_streams s -show_entries stream=index -of csv=p=0 "' & $sVidPath & '"'
+		Local $iPid = Run($sCmd, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
+		If $iPid <> 0 Then
+			Local $sOut = ""
+			Local $hT = TimerInit()
+			While ProcessExists($iPid)
+				$sOut &= StdoutRead($iPid)
+				If TimerDiff($hT) > 12000 Then
+					ProcessClose($iPid)
+					ExitLoop
+				EndIf
+				Sleep(15)
+			WEnd
+			$sOut &= StdoutRead($iPid)
+			Local $aSub = StringRegExp($sOut, "(?m)^\s*(\d+)\s*$", 3)
+			If IsArray($aSub) Then Return UBound($aSub)
+			Return 0
+		EndIf
+	EndIf
+	If FileExists($g_sFfmpegExe) Then
+		Local $sCmd2 = '"' & $g_sFfmpegExe & '" -hide_banner -i "' & $sVidPath & '"'
+		Local $iPid2 = Run($sCmd2, $g_sBinDir, @SW_HIDE, $STDERR_MERGED)
+		If $iPid2 <> 0 Then
+			Local $sOut2 = ""
+			Local $hT2 = TimerInit()
+			While ProcessExists($iPid2)
+				$sOut2 &= StdoutRead($iPid2)
+				If TimerDiff($hT2) > 12000 Then
+					ProcessClose($iPid2)
+					ExitLoop
+				EndIf
+				Sleep(15)
+			WEnd
+			$sOut2 &= StdoutRead($iPid2)
+			Local $aSubLines = StringRegExp($sOut2, "(?im)^\s*Stream\s+#\d+:\d+[^:]*:\s*Subtitle:", 3)
+			If IsArray($aSubLines) Then Return UBound($aSubLines)
+		EndIf
+	EndIf
+	Return 0
+EndFunc
+
+Func _SrtGetIsoLangCode($sLangSuffix)
+	Switch StringLower($sLangSuffix)
+		Case "ru"
+			Return "rus"
+		Case "tt"
+			Return "tat"
+		Case "kk"
+			Return "kaz"
+		Case "ka"
+			Return "kat"
+		Case "hy"
+			Return "hye"
+		Case Else
+			Return "und"
+	EndSwitch
+EndFunc
+
+Func _SrtBuildCleanSubFile($sSrcSrt, $sOutSrt)
+	If $sSrcSrt = "" Or Not FileExists($sSrcSrt) Then Return False
+	Local $aBlk = _SrtParseFile($sSrcSrt)
+	Local $iN = UBound($aBlk)
+	If $iN = 0 Then Return False
+	Local $sOut = ""
+	Local $iSeq = 0
+	For $i = 0 To $iN - 1
+		Local $sTxt = StringStripWS($aBlk[$i][5], 3)
+		If $sTxt = "" Then ContinueLoop
+		$iSeq += 1
+		$sOut &= $iSeq & @CRLF & $aBlk[$i][3] & @CRLF & StringReplace($sTxt, @LF, @CRLF) & @CRLF & @CRLF
+	Next
+	If $iSeq = 0 Then Return False
+	Return _WriteUtf8NoBom($sOutSrt, $sOut)
+EndFunc
+
 Func _SrtRunCreateAsr()
 	Local $sVidPath = StringStripWS(GUICtrlRead($idInVideo), 3)
 	If $sVidPath = "" Or Not FileExists($sVidPath) Then
@@ -678,7 +765,7 @@ Func _SrtRunCreateAsr()
 		MsgBox(16, "Создание SRT", "Не найден Silero VAD: " & $g_sCrispVadModel, 0, $hGUI)
 		Return
 	EndIf
-	If $g_sCrispAsrModel = "" Or Not FileExists($g_sCrispAsrModel) Then
+	If Not _EnsureModelAvailable($g_sCrispAsrModel, "asr") Then
 		MsgBox(48, "Создание SRT", "Не задана модель CrispASR (.gguf)." & @CRLF & "Укажите путь в кнопке «Настройки...».", 0, $hGUI)
 		Return
 	EndIf
@@ -690,7 +777,7 @@ Func _SrtRunCreateAsr()
 
 	$g_bStopRequested = False
 	_LlamaStop(True)
-	If Not _CheckVramBeforeLaunch("CrispASR") Then Return
+	If Not _CheckVramBeforeLaunch("CrispASR", $g_sCrispAsrModel, 2200) Then Return
 
 	_SetActionButtonsState(True)
 	GUICtrlSetData($idProgress, 5)
@@ -758,6 +845,8 @@ Func _SrtRunCreateAsr()
 	EndIf
 
 	Local $sBuf = ""
+	Local $sVadLog = ""
+	Local $iVadSegs = 0
 	Local $hTimer = TimerInit()
 	Local $iLastTick = TimerInit()
 	While ProcessExists($g_iRunningPid)
@@ -784,6 +873,12 @@ Func _SrtRunCreateAsr()
 				Local $sLine = StringStripWS($aL[$k], 3)
 				If $sLine = "" Then ContinueLoop
 				If StringInStr($sLine, "zero-duration") > 0 Then ContinueLoop
+				; Сохраняем сегменты Silero VAD из stdout CrispASR (для диагностики и нарезки без silencedetect)
+				Local $aVadM = StringRegExp($sLine, "(\d+:\d+:\d+[\.,]\d+|\d+\.\d+)\s*(?:-->|-)\s*(\d+:\d+:\d+[\.,]\d+|\d+\.\d+)", 1)
+				If IsArray($aVadM) Then
+					$sVadLog &= $aVadM[0] & @TAB & $aVadM[1] & @CRLF
+					$iVadSegs += 1
+				EndIf
 				If StringRegExp($sLine, "(?i)(error|warn|vad|loaded|segments|elapsed|srt|done|model)") Then
 					_Log("[ASR] " & $sLine)
 				EndIf
@@ -811,6 +906,10 @@ Func _SrtRunCreateAsr()
 		Return
 	EndIf
 
+	If $iVadSegs > 0 Then
+		_WriteUtf8NoBom($sProjDir & "\vad_segments.tsv", $sVadLog)
+		_Log("[SRT-ASR] Silero VAD: сохранено сегментов речи: " & $iVadSegs & " -> vad_segments.tsv")
+	EndIf
 	_SrtPostCheckFile($sOutSrt)
 	_SrtSaveProjectMeta($sProjDir, $sOutSrt, "", $sVidPath, GUICtrlRead($idCmbSrtLang), $sAsrLang, "")
 	GUICtrlSetData($idInSrt, $sOutSrt)
@@ -1064,20 +1163,189 @@ Func _SrtRoleLabelFromMeta($sGen, $sEmo)
 	Return $sRole
 EndFunc
 
+Func _SrtExtractSeriesKey($sFilePath)
+	Local $sName = StringRegExpReplace($sFilePath, "^.*\\", "")
+	Local $sStem = StringRegExpReplace($sName, "(?i)\.(mkv|mp4|avi|mov|webm|srt)$", "")
+	$sStem = StringRegExpReplace($sStem, "(?i)[\.\-_](kr|ko|en|ru|tt|kk|ka|hy|jp|ja|zh)(?:_[\w]+)?$", "")
+	; Режем имя до маркера серии (S01E02, 1x02, Ep02, E02, Серия 2, Выпуск 2)
+	Local $sCut = StringRegExpReplace($sStem, "(?i)[\s\.\-_]*(?:S\d{1,2}E\d{1,3}|\d{1,2}x\d{1,3}|Ep\.?\s*\d+|Episode\s*\d+|E\d{2,3}|Серия\s*\d+|Выпуск\s*\d+).*$", "")
+	If $sCut = $sStem Then
+		; Фоллбэк: убираем цифры в конце имени (например video_01 -> video)
+		$sCut = StringRegExpReplace($sStem, "[\s\.\-_]*\d+$", "")
+	EndIf
+	Local $sKey = StringLower(_TranslitSafe($sCut, 40))
+	Return $sKey
+EndFunc
+
+Func _SrtFindSeriesGlossary($sCurrentProjDir, $sSeriesKey, ByRef $sFoundProjNameOut)
+	$sFoundProjNameOut = ""
+	If $sSeriesKey = "" Or StringLen($sSeriesKey) < 3 Then Return ""
+	Local $aDirs = _FileListToArray($g_sOutputDir, "srt_*", $FLTA_FOLDERS)
+	If @error Or Not IsArray($aDirs) Then Return ""
+
+	Local $sBestPath = ""
+	Local $sBestTime = ""
+	Local $sCurLow = StringLower($sCurrentProjDir)
+
+	For $i = 1 To $aDirs[0]
+		Local $sDir = $g_sOutputDir & "\" & $aDirs[$i]
+		If StringLower($sDir) = $sCurLow Then ContinueLoop
+		Local $sGloss = $sDir & "\glossary.txt"
+		If Not FileExists($sGloss) Or FileGetSize($sGloss) < 10 Then ContinueLoop
+
+		Local $sIni = $sDir & "\srt_project.ini"
+		Local $sTitle = FileExists($sIni) ? IniRead($sIni, "SRT", "Title", StringTrimLeft($aDirs[$i], 4)) : StringTrimLeft($aDirs[$i], 4)
+		Local $sKey = _SrtExtractSeriesKey($sTitle)
+		If $sKey = $sSeriesKey Then
+			Local $sMTime = FileGetTime($sGloss, 0, 1)
+			If $sMTime > $sBestTime Then
+				$sBestTime = $sMTime
+				$sBestPath = $sGloss
+				$sFoundProjNameOut = $sTitle
+			EndIf
+		EndIf
+	Next
+	Return $sBestPath
+EndFunc
+
+Func _SrtLoadGlossaryPrompt($sLangEng)
+	Local $sDefault = _
+			"You are a localization editor preparing a compact translation glossary for {{LANG}} voice-over." & @CRLF & @CRLF & _
+			"Input: source file name and sample lines from the source subtitles." & @CRLF & @CRLF & _
+			"Output format:" & @CRLF & _
+			"Context: 1-2 short sentences in English describing the genre and setting." & @CRLF & _
+			"Then list key character names, nicknames, show titles, and recurring terms (one per line):" & @CRLF & _
+			"Original term = {{LANG}} translation" & @CRLF & @CRLF & _
+			"Strict rules:" & @CRLF & _
+			"1. Left side of ""="": copy the exact original term from the source subtitles (keep its original language/script)." & @CRLF & _
+			"2. Right side of ""="": write ONLY in the {{LANG}} alphabet/script. Transliterate all English/foreign names, brands, and show titles into the {{LANG}} alphabet (never leave Latin letters on the right side for Cyrillic languages)." & @CRLF & _
+			"3. Keep concise (max 30-40 entries). Plain text only, no markdown, no bullet points, no intro or commentary."
+
+	If Not FileExists($g_sSrtGlossPromptFile) Then
+		DirCreate($g_sPromptsDir)
+		_WriteUtf8NoBom($g_sSrtGlossPromptFile, $sDefault)
+	EndIf
+	Local $sTpl = _ReadTextAutoEncoding($g_sSrtGlossPromptFile)
+	If StringStripWS($sTpl, 3) = "" Then $sTpl = $sDefault
+	Return StringReplace($sTpl, "{{LANG}}", $sLangEng)
+EndFunc
+
+Func _SrtLoadCompressPrompt($sLangEng)
+	Local $sDefault = _
+			"You are a dubbing timer and editor for {{LANG}} voice-over." & @CRLF & _
+			"Shorten each numbered line to fit within its [max Nch] character budget while keeping meaning, tone, and names." & @CRLF & _
+			"NEVER output [max Nch] tags, brackets, or notes. Keep leading '- ' if present. Output ONLY numbered lines (1: ...)."
+
+	If Not FileExists($g_sSrtCompPromptFile) Then
+		DirCreate($g_sPromptsDir)
+		_WriteUtf8NoBom($g_sSrtCompPromptFile, $sDefault)
+	EndIf
+	Local $sTpl = _ReadTextAutoEncoding($g_sSrtCompPromptFile)
+	If StringStripWS($sTpl, 3) = "" Then $sTpl = $sDefault
+	Return StringReplace($sTpl, "{{LANG}}", $sLangEng)
+EndFunc
+
+Func _SrtEnsureGlossary($sProjDir, $sSrcSrtPath, $sVidPath, ByRef $aBlocks, $sLangEng, $sLangSuffix, ByRef $bLlamaStartedOut)
+	Local $sGlossFile = $sProjDir & "\glossary.txt"
+
+	; 1. Если глоссарий уже есть в текущем проекте - используем его (чекпоинт Прохода 0)
+	If FileExists($sGlossFile) Then
+		Local $sEx = StringStripWS(_ReadTextAutoEncoding($sGlossFile), 3)
+		If $sEx <> "" Then
+			_Log("[SRT][Glossary] Подключён существующий glossary.txt (" & StringLen($sEx) & " симв.).")
+		Else
+			_Log("[SRT][Glossary] Файл glossary.txt пуст - перевод пойдёт без глоссария.")
+		EndIf
+		Return $sEx
+	EndIf
+
+	; 2. Режим сериала: ищем похожий проект в output\ по ключу названия
+	Local $sRefPath = ($sVidPath <> "") ? $sVidPath : $sSrcSrtPath
+	Local $sSeriesKey = _SrtExtractSeriesKey($sRefPath)
+	Local $sPrevName = ""
+	Local $sPrevGloss = _SrtFindSeriesGlossary($sProjDir, $sSeriesKey, $sPrevName)
+	If $sPrevGloss <> "" Then
+		Local $iUsePrev = MsgBox(4 + 32, "Режим сериала - глоссарий", _
+				"Похоже, это ещё один эпизод сериала, который уже есть в проектах." & @CRLF & _
+				"Найден глоссарий от: " & $sPrevName & @CRLF & @CRLF & _
+				"Использовать этот глоссарий для перевода?", 0, $hGUI)
+		If $iUsePrev = 6 Then
+			FileCopy($sPrevGloss, $sGlossFile, 1)
+			Local $sCopied = StringStripWS(_ReadTextAutoEncoding($sGlossFile), 3)
+			_Log("[SRT][Glossary] Подключён глоссарий от предыдущего эпизода: " & $sPrevName)
+			Return $sCopied
+		EndIf
+	EndIf
+
+	; 3. Проход 0: авто-генерация черновика glossary.txt через LLM
+	Local $iN = UBound($aBlocks)
+	Local $iMaxSample = 90
+	Local $iStep = ($iN > $iMaxSample) ? Int($iN / $iMaxSample) : 1
+	If $iStep < 1 Then $iStep = 1
+
+	Local $sSample = "File name: " & StringRegExpReplace($sRefPath, "^.*\\", "") & @LF & @LF & "Sample lines:" & @LF
+	Local $iTaken = 0
+	For $i = 0 To $iN - 1 Step $iStep
+		Local $sTxt = StringStripWS(StringReplace($aBlocks[$i][5], @LF, " "), 3)
+		If $sTxt = "" Then ContinueLoop
+		$sSample &= "- " & $sTxt & @LF
+		$iTaken += 1
+		If $iTaken >= $iMaxSample Then ExitLoop
+	Next
+
+	If Not $bLlamaStartedOut Then
+		If Not _LlamaStart($g_sLlmModel, 128) Then Return ""
+		$bLlamaStartedOut = True
+	EndIf
+
+	GUICtrlSetData($idLblStatus, "Проход 0: авто-сборка глоссария (glossary.txt)...")
+	_Log("[SRT][Glossary] Проход 0: генерация черновика glossary.txt по " & $iTaken & " репликам...")
+	Local $sSysP = _SrtLoadGlossaryPrompt($sLangEng)
+	Local $sResp = _SrtLlmTranslateBatchRequest($sSysP, $sSample)
+	If $g_bStopRequested Then Return ""
+
+	$sResp = StringRegExpReplace($sResp, "(?m)^```[^\r\n]*\r?\n?", "")
+	$sResp = StringStripWS($sResp, 3)
+	If $sResp = "" Then
+		_Log("[SRT][Glossary] LLM вернула пустой глоссарий - продолжаем без него.")
+		Return ""
+	EndIf
+
+	_WriteUtf8NoBom($sGlossFile, $sResp)
+	ShellExecute($sGlossFile)
+
+	Local $iOk = MsgBox(1 + 64, "Проверка глоссария (Проход 0)", _
+			"Глоссарий собран автоматически и открыт в блокноте:" & @CRLF & _
+			$sGlossFile & @CRLF & @CRLF & _
+			"Можно подправить имена/термины и сохранить файл, либо просто нажать ОК для запуска перевода.", 0, $hGUI)
+	If $iOk = 2 Then
+		$g_bStopRequested = True
+		Return ""
+	EndIf
+
+	; Перечитываем файл после возможной правки (устойчиво к пустому файлу)
+	Local $sFinalGloss = StringStripWS(_ReadTextAutoEncoding($sGlossFile), 3)
+	_Log("[SRT][Glossary] Глоссарий подтверждён (" & StringLen($sFinalGloss) & " симв.).")
+	#forceref $sLangSuffix
+	Return $sFinalGloss
+EndFunc
+
 Func _SrtLoadTranslatePrompt($sLangEng, $sLangSuffix)
 	Local $sDefault = _
 			"You are a professional subtitle translator and dubbing adapter for {{LANG}} voice-over." & @CRLF & @CRLF & _
-			"Input format:" & @CRLF & _
-			"Each numbered line starts with internal speaker metadata in square brackets: [M], [F], [M|shouting], [F|sad], etc." & @CRLF & _
-			"This bracketed tag is INTERNAL METADATA ONLY for grammatical gender agreement (verbs, adjectives, participles) and natural tone." & @CRLF & @CRLF & _
+			"Input sections:" & @CRLF & _
+			"- GLOSSARY (optional): show context, character names, and fixed term translations." & @CRLF & _
+			"- CONTEXT BEFORE (optional): last already-translated lines - use ONLY for continuity, NEVER re-translate." & @CRLF & _
+			"- CURRENT BATCH: numbered lines with internal speaker metadata [M], [F], [M|shouting], etc." & @CRLF & _
+			"- CONTEXT AFTER (optional): first source lines of the next batch - use ONLY for split sentences, NEVER translate." & @CRLF & @CRLF & _
 			"Rules:" & @CRLF & _
-			"1. Translate 100% of every numbered line into natural, concise, spoken {{LANG}} suitable for voice-over timing. Remove filler words and keep phrasing tight without losing meaning or character names." & @CRLF & _
-			"2. Collapse 3 or more repeated exclamations or cheers into 1-2 natural words (e.g., ""Давай, давай, давай, давай!"" -> ""Давай, вперёд!""; ""Вперёд, вперёд, вперёд, вперёд!"" -> ""Вперёд!"")." & @CRLF & _
+			"1. Translate 100% of every numbered line in CURRENT BATCH into natural, spoken {{LANG}} suitable for voice-over." & @CRLF & _
+			"2. Collapse 3 or more repeated exclamations into 1-2 natural words." & @CRLF & _
 			"3. {{YO_RULE}}" & @CRLF & _
-			"4. NEVER leave untranslated characters, Hangul, Kanji, Kana, or foreign words from the source language in the output; adapt or transliterate terms naturally into {{LANG}}." & @CRLF & _
-			"5. STRICTLY NEVER output speaker tags, brackets, gender labels, or emotion/tone words from metadata (NEVER write ""(кричит):"", ""(радостно):"", ""(грустно):"", ""[M|sad]"", ""Грустно, но..."", ""Устал, но..."", ""Кричит,"" unless the speaker literally says those words in the source)." & @CRLF & _
-			"6. If a line starts with a dialogue hyphen ""- "", keep ""- "" at the start." & @CRLF & _
-			"7. Preserve exact line numbering (1: ..., 2: ...) and exact line count. Output ONLY the translated numbered lines with no intro, notes, or markdown code blocks."
+			"4. NEVER leave untranslated characters, Hangul, Kanji, Kana, or foreign words from the source language." & @CRLF & _
+			"5. STRICTLY NEVER output speaker tags, brackets, gender labels, or emotion/tone words from metadata." & @CRLF & _
+			"6. If a line starts with ""- "", keep ""- "" at the start." & @CRLF & _
+			"7. Preserve exact line numbering (1: ..., 2: ...) and exact line count of CURRENT BATCH. Output ONLY the translated numbered lines."
 
 	If Not FileExists($g_sSrtTransPromptFile) Then
 		DirCreate($g_sPromptsDir)
@@ -1089,7 +1357,7 @@ Func _SrtLoadTranslatePrompt($sLangEng, $sLangSuffix)
 	If StringStripWS($sTpl, 3) = "" Then $sTpl = $sDefault
 
 	Local $sYoRule = ($sLangSuffix = "ru") _
-			? "ALWAYS use the Russian letter ""ё"" where appropriate (ещё, всё, идёт, её, тёмный, серьёзный, вперёд, etc.)." _
+			? "Use the Russian letter ""ё"" where appropriate (ещё, всё, идёт, её, тёмный, серьёзный, вперёд, etc.)." _
 			: "Use standard natural spelling and punctuation for " & $sLangEng & "."
 
 	$sTpl = StringReplace($sTpl, "{{LANG}}", $sLangEng)
@@ -1099,28 +1367,36 @@ EndFunc
 
 Func _SrtHasUntranslatedScript($sText, $sLangSuffix)
 	If $sText = "" Then Return False
-	If StringRegExp($sText, "[\x{2E80}-\x{9FFF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}]") Then Return True
-	If $sLangSuffix <> "ru" And $sLangSuffix <> "tt" And $sLangSuffix <> "kk" Then Return False
+	; 1. Чужие нелатинские алфавиты (CJK, Hangul, Kana, арабский, иврит, тайский, деванагари, греческий)
+	If StringRegExp($sText, "[\x{0370}-\x{03FF}\x{0590}-\x{06FF}\x{0900}-\x{0E7F}\x{1100}-\x{11FF}\x{2E80}-\x{9FFF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}]") Then Return True
+	; 2. Для кириллических языков (ru/tt/kk): ловим латинские слова от 4 букв или 2+ латинских слова подряд даже внутри русской строки
+	; (короткие аббревиатуры капсом вроде UDT, WBA, KBO, MMA, VIP, OK не считаются ошибкой)
+	If $sLangSuffix = "ru" Or $sLangSuffix = "tt" Or $sLangSuffix = "kk" Then
+		Local $sChkLat = StringRegExpReplace($sText, "\b[A-Z]{2,3}\b", "")
+		If StringRegExp($sChkLat, "[A-Za-z]{4,}") Then Return True
+		If StringRegExp($sChkLat, "\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b") Then Return True
+	EndIf
 	Return False
 EndFunc
 
 Func _SrtSanitizeTranslatedLine($sLine, $sGenCode)
 	Local $sVal = StringStripWS($sLine, 3)
-	; Убираем возможную утечку метаданных [M|shouting]: / (Male speaker, tone: sad): / (кричит): / (радостно):
+	; Детерминированная зачистка утечек метаданных и артефактов формата (AutoIt + RegExp)
 	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?i)^\[\s*[MF](?:\s*\|[^\]]+)?\s*\]\s*:?\s*", ""), 3)
 	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?i)^\[?(?:fe)?male(?:\s+speaker)?(?:\s*,\s*tone\s*:\s*[^\]]+)?\]?\s*:?\s*", ""), 3)
 	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?iu)^\(\s*(?:кричит|радостно|грустно|восторженно|устал(?:о|а)?|зло(?:й|бно)?|испуганно|тихо|шёпотом|шепотом|спокойно|нервно|возбуждённо|возбужденно|сердито|с\s+усталостью|с\s+грустью)\s*\)\s*:?\s*", ""), 3)
 	$sVal = StringStripWS(StringRegExpReplace($sVal, "(?iu)^\*\s*(?:кричит|радостно|грустно|восторженно|устало|зло|испуганно)\s*\*\s*:?\s*", ""), 3)
 	$sVal = StringReplace($sVal, ChrW(0x2014), "-")
 	$sVal = StringReplace($sVal, ChrW(0x2013), "-")
+	$sVal = StringRegExpReplace($sVal, "[ \t]{2,}", " ")
 	If $sGenCode = "F" Then
 		$sVal = StringRegExpReplace($sVal, "(?iu)\b(спортивн|модн|топ|известн|лучш|главн|популярн)ый\s+модель\b", "$1ая модель")
 	EndIf
 	Return StringStripWS($sVal, 3)
 EndFunc
 
-Func _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserText)
-	Local $sJson = '{"chat_template_kwargs":{"enable_thinking":false},"temperature":0.2,"max_tokens":2048,"messages":[' & _
+Func _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserText, $fTemp = 0.2, $iMaxTokens = 1024)
+	Local $sJson = '{"temperature":' & StringFormat("%.2f", $fTemp) & ',"repeat_penalty":1.12,"max_tokens":' & Int($iMaxTokens) & ',"messages":[' & _
 			'{"role":"system","content":"' & _JsonEscape($sSysPrompt) & '"},' & _
 			'{"role":"user","content":"' & _JsonEscape($sUserText) & '"}' & _
 			']}'
@@ -1161,10 +1437,59 @@ Func _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserText)
 	EndIf
 
 	Local $sResp = BinaryToString($oHttp.ResponseBody, 4)
-	Local $aMatch = StringRegExp($sResp, '(?s)(?<=[,\{\s])"content"\s*:\s*"((?:\\.|[^"\\])*)"', 1)
-	If @error Or Not IsArray($aMatch) Then Return ""
 	#forceref $oErr
-	Return _JsonUnescape($aMatch[0])
+	Return _JsonExtractContent($sResp)
+EndFunc
+
+Func _SrtRetranslateSingleLineBounded($sText, $sLangEng, $sLangSuffix, $sGenCode, $sOrigSource = "")
+	Local $sCur = $sText
+	Local $sPromptSrc = ($sOrigSource <> "") ? $sOrigSource : $sText
+	Local $sYoRule = ($sLangSuffix = "ru") ? "Use natural Russian Cyrillic spelling and transliterate foreign names/titles into Cyrillic (no Latin words). " : ""
+	For $try = 1 To $g_iSrtRetransMaxRetries
+		If $g_bStopRequested Then ExitLoop
+		Local $fTemp = ($try = 1) ? 0.2 : 0.4
+		Local $sFix = _SrtLlmTranslateBatchRequest( _
+				"Translate this single line 100% into " & $sLangEng & " with NO untranslated characters or foreign scripts. " & $sYoRule & "Reply ONLY with the translated text.", _
+				$sPromptSrc, $fTemp, 256)
+		If $sFix <> "" Then
+			Local $sCand = _SrtSanitizeTranslatedLine($sFix, $sGenCode)
+			Local $iMaxOkLen = StringLen($sPromptSrc) * 4 + 40
+			If $iMaxOkLen > 300 Then $iMaxOkLen = 300
+			If $sCand <> "" And StringLen($sCand) <= $iMaxOkLen Then
+				$sCur = $sCand
+				If Not _SrtHasUntranslatedScript($sCur, $sLangSuffix) Then ExitLoop
+			EndIf
+		EndIf
+	Next
+
+	; Страховка регэкспом: если после попыток в кириллической строке остался короткий чужой хвост (<= $g_iSrtNonLatinMaxDel симв.), вырезаем его
+	If ($sLangSuffix = "ru" Or $sLangSuffix = "tt" Or $sLangSuffix = "kk") And StringRegExp($sCur, "[А-Яа-яЁё]") Then
+		Local $sForPat = "[\x{0370}-\x{03FF}\x{0590}-\x{06FF}\x{0900}-\x{0E7F}\x{1100}-\x{11FF}\x{2E80}-\x{9FFF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}]+"
+		Local $aForM = StringRegExp($sCur, $sForPat, 3)
+		If IsArray($aForM) Then
+			For $m = 0 To UBound($aForM) - 1
+				If StringLen($aForM[$m]) <= $g_iSrtNonLatinMaxDel Then
+					$sCur = StringReplace($sCur, $aForM[$m], "", 1)
+				EndIf
+			Next
+			$sCur = StringRegExpReplace($sCur, "[ \t]{2,}", " ")
+			$sCur = StringRegExpReplace($sCur, "\s+([,\.!\?;:])", "$1")
+			$sCur = StringRegExpReplace($sCur, ",\s*,+", ",")
+			$sCur = StringStripWS($sCur, 3)
+		EndIf
+	EndIf
+
+	Return $sCur
+EndFunc
+
+Func _SrtRewriteTransCache($sTransCache, ByRef $aTranslated, ByRef $aHasTrans)
+	Local $sOut = ""
+	For $i = 0 To UBound($aTranslated) - 1
+		If $aHasTrans[$i] Then
+			$sOut &= $i & @TAB & StringReplace(StringReplace($aTranslated[$i], @CRLF, "\n"), @LF, "\n") & @CRLF
+		EndIf
+	Next
+	_WriteUtf8NoBom($sTransCache, $sOut)
 EndFunc
 
 Func _SrtRunTranslate()
@@ -1181,7 +1506,7 @@ Func _SrtRunTranslate()
 		MsgBox(16, "Перевод SRT", "Не найден " & $g_sLlamaExe, 0, $hGUI)
 		Return
 	EndIf
-	If $g_sLlmModel = "" Or Not FileExists($g_sLlmModel) Then
+	If Not _EnsureModelAvailable($g_sLlmModel, "llm") Then
 		MsgBox(48, "Перевод SRT", "Не выбрана LLM-модель (.gguf)." & @CRLF & "Укажите путь в кнопке «Настройки...».", 0, $hGUI)
 		Return
 	EndIf
@@ -1203,7 +1528,7 @@ Func _SrtRunTranslate()
 
 	Local $sProjDir = _SrtGetProjDir($sSrtPath, $sVidPath)
 	_SrtSaveProjectMeta($sProjDir, $sSrtPath, "", $sVidPath, $sLangUi, "", "")
-	_Log("[SRT] Старт перевода (" & $iN & " блоков) -> " & $sLangUi & " (" & $sLangSuffix & ")")
+	_Log("[SRT] Старт перевода v16 (" & $iN & " блоков) -> " & $sLangUi & " (" & $sLangSuffix & ")")
 
 	Local $aMeta[1][4]
 	If Not _SrtEnsureOmniAnalysis($aBlocks, $sVidPath, $sProjDir, $aMeta) Then
@@ -1218,7 +1543,20 @@ Func _SrtRunTranslate()
 		$iMetaRows = $iN
 	EndIf
 
+	; === Чекпоинт 0: Глоссарий (режим сериала или авто-генерация Прохода 0) ===
+	Local $bLlamaStarted = False
+	Local $sGlossary = _SrtEnsureGlossary($sProjDir, $sSrtPath, $sVidPath, $aBlocks, $sLangEng, $sLangSuffix, $bLlamaStarted)
+	If $g_bStopRequested Then
+		If $bLlamaStarted Then _LlamaStop(True)
+		_FinishPipeline("[SRT] Перевод остановлен пользователем на этапе глоссария.")
+		Return
+	EndIf
+
+	; === Чекпоинт 1: Чистый пакетный перевод (trans_<lang>.tsv) ===
 	Local $sTransCache = $sProjDir & "\trans_" & $sLangSuffix & ".tsv"
+	Local $sCkptRetrans = $sProjDir & "\trans_" & $sLangSuffix & "_retrans.done"
+	Local $sCkptYo      = $sProjDir & "\trans_" & $sLangSuffix & "_yo.done"
+
 	Local $aTranslated[$iN]
 	Local $aHasTrans[$iN]
 	For $i = 0 To $iN - 1
@@ -1255,13 +1593,18 @@ Func _SrtRunTranslate()
 
 	Local $iPendCnt = UBound($aPending)
 	If $iPendCnt > 0 Then
-		If Not _LlamaStart($g_sLlmModel) Then
-			_FinishPipeline("[SRT] ОШИБКА: не удалось запустить llama-server с LLM-моделью.")
-			Return
+		If Not $bLlamaStarted Then
+			If Not _LlamaStart($g_sLlmModel, 128) Then
+				_FinishPipeline("[SRT] ОШИБКА: не удалось запустить llama-server с LLM-моделью.")
+				Return
+			EndIf
+			$bLlamaStarted = True
 		EndIf
 
-		Local $sYoRule = ($sLangSuffix = "ru") ? "ALWAYS use the Russian letter 'ё' where appropriate (ещё, всё, идёт, её, тёмный, серьёзный, etc.). " : ""
 		Local $sSysPrompt = _SrtLoadTranslatePrompt($sLangEng, $sLangSuffix)
+		If $sGlossary <> "" Then
+			$sSysPrompt &= @CRLF & @CRLF & "GLOSSARY:" & @CRLF & $sGlossary
+		EndIf
 
 		_PreventSleep(True)
 		Local $iBatchSz = ($g_iSrtTransBatch > 0) ? $g_iSrtTransBatch : 12
@@ -1277,7 +1620,33 @@ Func _SrtRunTranslate()
 			Local $iEnd = $iStart + $iBatchSz - 1
 			If $iEnd >= $iPendCnt Then $iEnd = $iPendCnt - 1
 
-			Local $sUserPayload = ""
+			; Скользящее окно: CONTEXT BEFORE (последние 3 уже переведённые реплики)
+			Local $sCtxBefore = ""
+			Local $iFirstBlk = $aPending[$iStart]
+			Local $iCtxTaken = 0
+			For $cb = $iFirstBlk - 1 To 0 Step -1
+				If $aHasTrans[$cb] And $aTranslated[$cb] <> "" Then
+					Local $sOneB = StringReplace(StringReplace($aTranslated[$cb], @CRLF, " "), @LF, " ")
+					$sCtxBefore = $sOneB & ($sCtxBefore <> "" ? @LF & $sCtxBefore : "")
+					$iCtxTaken += 1
+					If $iCtxTaken >= 3 Then ExitLoop
+				EndIf
+			Next
+
+			; Скользящее окно: CONTEXT AFTER (первые 3 исходные реплики после пачки)
+			Local $sCtxAfter = ""
+			Local $iLastBlk = $aPending[$iEnd]
+			Local $iAfterTaken = 0
+			For $ca = $iLastBlk + 1 To $iN - 1
+				If $aBlocks[$ca][5] <> "" Then
+					Local $sOneA = StringReplace($aBlocks[$ca][5], @LF, " ")
+					$sCtxAfter &= ($sCtxAfter <> "" ? @LF : "") & $sOneA
+					$iAfterTaken += 1
+					If $iAfterTaken >= 3 Then ExitLoop
+				EndIf
+			Next
+
+			Local $sBatchLines = ""
 			Local $aLineMap[0][3]
 			Local $iLineNo = 0
 
@@ -1301,8 +1670,8 @@ Func _SrtRunTranslate()
 							EndIf
 						EndIf
 						Local $sRoleCtx = _SrtRoleLabelFromMeta($sGenCode, $sEmoCode)
-						If $sUserPayload <> "" Then $sUserPayload &= @LF
-						$sUserPayload &= $iLineNo & " [" & $sRoleCtx & "]: " & $sSubL
+						If $sBatchLines <> "" Then $sBatchLines &= @LF
+						$sBatchLines &= $iLineNo & " [" & $sRoleCtx & "]: " & $sSubL
 						Local $iM = UBound($aLineMap)
 						ReDim $aLineMap[$iM + 1][3]
 						$aLineMap[$iM][0] = $iBlk
@@ -1318,8 +1687,8 @@ Func _SrtRunTranslate()
 						$sEmoCode = $aMeta[$iBlk][1]
 					EndIf
 					Local $sRoleCtx = _SrtRoleLabelFromMeta($sGenCode, $sEmoCode)
-					If $sUserPayload <> "" Then $sUserPayload &= @LF
-					$sUserPayload &= $iLineNo & " [" & $sRoleCtx & "]: " & $sOne
+					If $sBatchLines <> "" Then $sBatchLines &= @LF
+					$sBatchLines &= $iLineNo & " [" & $sRoleCtx & "]: " & $sOne
 					Local $iM = UBound($aLineMap)
 					ReDim $aLineMap[$iM + 1][3]
 					$aLineMap[$iM][0] = $iBlk
@@ -1329,6 +1698,15 @@ Func _SrtRunTranslate()
 			Next
 
 			If $iLineNo <= 0 Then ContinueLoop
+
+			Local $sUserPayload = ""
+			If $sCtxBefore <> "" Then
+				$sUserPayload &= "CONTEXT BEFORE:" & @LF & $sCtxBefore & @LF & @LF
+			EndIf
+			$sUserPayload &= "CURRENT BATCH:" & @LF & $sBatchLines
+			If $sCtxAfter <> "" Then
+				$sUserPayload &= @LF & @LF & "CONTEXT AFTER:" & @LF & $sCtxAfter
+			EndIf
 
 			GUICtrlSetData($idLblStatus, "Перевод SRT (" & $sLangUi & "): пачка " & ($b + 1) & " / " & $iBatches)
 			_Log("[SRT] Перевод пачки " & ($b + 1) & "/" & $iBatches & " (строк: " & $iLineNo & ")...")
@@ -1355,12 +1733,6 @@ Func _SrtRunTranslate()
 								$sGenForRow = ($iSubM = 0) ? $aMeta[$iBlkM][0] : $aMeta[$iBlkM][2]
 							EndIf
 							Local $sVal = _SrtSanitizeTranslatedLine($aRM[1], $sGenForRow)
-							If _SrtHasUntranslatedScript($sVal, $sLangSuffix) Then
-								Local $sFix = _SrtLlmTranslateBatchRequest( _
-										"Translate this single line 100% into " & $sLangEng & " with no untranslated characters or scripts. " & $sYoRule & "Reply ONLY with the translated text.", _
-										$sVal)
-								If $sFix <> "" Then $sVal = _SrtSanitizeTranslatedLine($sFix, $sGenForRow)
-							EndIf
 							If $sVal <> "" And $aParsed[$iNum] = "" Then $iParsedCnt += 1
 							$aParsed[$iNum] = $sVal
 						EndIf
@@ -1368,7 +1740,7 @@ Func _SrtRunTranslate()
 				Next
 			EndIf
 
-			; Авто-повтор пачки, если LLM вернула ответ не по формату (распарсено меньше половины строк)
+			; Авто-повтор пачки, если LLM вернула ответ не по формату
 			If Not $g_bStopRequested And $iLineNo >= 4 And $iParsedCnt < Ceiling($iLineNo / 2) Then
 				_Log("[SRT] Пачка " & ($b + 1) & ": распарсено " & $iParsedCnt & "/" & $iLineNo & " -> повторный запрос...")
 				Local $sRetryResp = _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserPayload)
@@ -1385,14 +1757,7 @@ Func _SrtRunTranslate()
 								If $bHasMeta And $iBlk2 < $iMetaRows Then
 									$sGen2 = ($iSub2 = 0) ? $aMeta[$iBlk2][0] : $aMeta[$iBlk2][2]
 								EndIf
-								Local $sVal2 = _SrtSanitizeTranslatedLine($aRM2[1], $sGen2)
-								If _SrtHasUntranslatedScript($sVal2, $sLangSuffix) Then
-									Local $sFix2 = _SrtLlmTranslateBatchRequest( _
-											"Translate this single line 100% into " & $sLangEng & " with no untranslated characters or scripts. " & $sYoRule & "Reply ONLY with the translated text.", _
-											$sVal2)
-									If $sFix2 <> "" Then $sVal2 = _SrtSanitizeTranslatedLine($sFix2, $sGen2)
-								EndIf
-								$aParsed[$iNum2] = $sVal2
+								$aParsed[$iNum2] = _SrtSanitizeTranslatedLine($aRM2[1], $sGen2)
 							EndIf
 						EndIf
 					Next
@@ -1416,7 +1781,7 @@ Func _SrtRunTranslate()
 				Next
 				If $sBlkOut = "" Then
 					$sBlkOut = StringReplace($aBlocks[$iBlk][5], @LF, @CRLF)
-					_Log("[SRT] ВНИМАНИЕ: блок #" & $aBlocks[$iBlk][0] & " не распарсен, оставлен оригинал.")
+					_Log("[SRT] ВНИМАНИЕ: блок #" & $aBlocks[$iBlk][0] & " не распарсен, оставлен оригинал (пойдёт в авто-доперевод).")
 				EndIf
 				$aTranslated[$iBlk] = $sBlkOut
 				$aHasTrans[$iBlk] = True
@@ -1427,19 +1792,83 @@ Func _SrtRunTranslate()
 			Next
 			If $hTC <> -1 Then FileClose($hTC)
 
-			GUICtrlSetData($idProgress, Round(($iDoneCnt / $iPendCnt) * 100))
+			GUICtrlSetData($idProgress, Round(($iDoneCnt / $iPendCnt) * 85))
 			_UpdateProgressTimer($hTimer, $iDoneCnt, $iPendCnt)
 		Next
-
-		_LlamaStop(True)
 		_PreventSleep(False)
 	Else
 		_Log("[SRT] Все блоки уже переведены (загружены из кэша " & $sTransCache & ").")
 	EndIf
 
 	If $g_bStopRequested Then
-		_FinishPipeline("[SRT] Перевод остановлен пользователем (прогресс сохранен в кэше).")
+		If $bLlamaStarted Then _LlamaStop(True)
+		_FinishPipeline("[SRT] Перевод остановлен пользователем (чекпоинт сохранён в кэше).")
 		Return
+	EndIf
+
+	; === Чекпоинт 2: Детерминированный отлов (RegExp) непереведённых строк + лимит попыток (макс. 2) ===
+	If Not FileExists($sCkptRetrans) Then
+		Local $aBadIdx[0]
+		For $i = 0 To $iN - 1
+			If $aTranslated[$i] <> "" And _SrtHasUntranslatedScript($aTranslated[$i], $sLangSuffix) Then
+				_ArrayAdd($aBadIdx, $i)
+			EndIf
+		Next
+
+		Local $iBadCnt = UBound($aBadIdx)
+		If $iBadCnt > 0 Then
+			_Log("[SRT][RegExp] Найдено непереведённых блоков: " & $iBadCnt & ". Авто-доперевод (лимит " & $g_iSrtRetransMaxRetries & " попытки)...")
+			If Not $bLlamaStarted Then
+				If _LlamaStart($g_sLlmModel, 128) Then $bLlamaStarted = True
+			EndIf
+			If $bLlamaStarted Then
+				Local $iFixedCnt = 0
+				For $u = 0 To $iBadCnt - 1
+					If $g_bStopRequested Then ExitLoop
+					Local $iBIdx = $aBadIdx[$u]
+					Local $sGenU = ($bHasMeta And $iBIdx < $iMetaRows) ? $aMeta[$iBIdx][0] : "M"
+					GUICtrlSetData($idLblStatus, "Авто-доперевод хвостов (" & ($u + 1) & "/" & $iBadCnt & ")...")
+					Local $sFixed = _SrtRetranslateSingleLineBounded($aTranslated[$iBIdx], $sLangEng, $sLangSuffix, $sGenU, $aBlocks[$iBIdx][5])
+					If $sFixed <> "" And $sFixed <> $aTranslated[$iBIdx] Then
+						$aTranslated[$iBIdx] = $sFixed
+						If Not _SrtHasUntranslatedScript($sFixed, $sLangSuffix) Then $iFixedCnt += 1
+					EndIf
+				Next
+				_SrtRewriteTransCache($sTransCache, $aTranslated, $aHasTrans)
+				_Log("[SRT][RegExp] Авто-доперевод завершён: исправлено " & $iFixedCnt & " из " & $iBadCnt & ".")
+			EndIf
+		EndIf
+		If Not $g_bStopRequested Then _WriteUtf8NoBom($sCkptRetrans, "OK")
+	EndIf
+
+	If $bLlamaStarted Then
+		_LlamaStop(True)
+		$bLlamaStarted = False
+	EndIf
+
+	If $g_bStopRequested Then
+		_FinishPipeline("[SRT] Перевод остановлен пользователем.")
+		Return
+	EndIf
+
+	; === Чекпоинт 3: Словарная ёфикация (для русского языка, без LLM) ===
+	If $sLangSuffix = "ru" And Not FileExists($sCkptYo) Then
+		GUICtrlSetData($idLblStatus, "Словарная ёфикация перевода...")
+		Local $iYoChanged = 0
+		For $i = 0 To $iN - 1
+			If $aTranslated[$i] <> "" Then
+				Local $sYo = _YoifyRussianText($aTranslated[$i])
+				If $sYo <> $aTranslated[$i] Then
+					$aTranslated[$i] = $sYo
+					$iYoChanged += 1
+				EndIf
+			EndIf
+		Next
+		If $iYoChanged > 0 Then
+			_SrtRewriteTransCache($sTransCache, $aTranslated, $aHasTrans)
+			_Log("[SRT][Yo] Словарная ёфикация: обновлено блоков " & $iYoChanged & ".")
+		EndIf
+		_WriteUtf8NoBom($sCkptYo, "OK")
 	EndIf
 
 	_SrtCheckTransTsv($sTransCache, $sLangSuffix)
@@ -1457,6 +1886,12 @@ Func _SrtRunTranslate()
 
 	If _WriteUtf8NoBom($sOutSrt, $sSrtOutTxt) Then
 		_SrtPostCheckFile($sOutSrt)
+		; Бэкап сырого перевода до возможного авто-сжатия CPS (Правило #2)
+		Local $sRawBackup = StringRegExpReplace($sOutSrt, "(?i)\.srt$", "") & "_raw.srt"
+		If Not FileExists($sRawBackup) Then
+			FileCopy($sOutSrt, $sRawBackup, 1)
+			_Log("[SRT] Сохранён бэкап сырого перевода: " & StringRegExpReplace($sRawBackup, "^.*\\", ""))
+		EndIf
 		_SrtSaveProjectMeta($sProjDir, $sSrtPath, $sOutSrt, $sVidPath, $sLangUi, "", "")
 		GUICtrlSetData($idInSrt, $sOutSrt)
 		_SaveSettings()
@@ -1549,7 +1984,7 @@ Func _SrtPrepareSegmentsForDub(ByRef $aItemsText, ByRef $aItemsBlkNo, $sProjDir)
 		Return True
 	EndIf
 
-	If Not _LlamaStart($g_sLlmModel) Then
+	If Not _LlamaStart($g_sLlmModel, 0) Then
 		_Log("[SRT-Filter] ВНИМАНИЕ: не удалось запустить LLM для пред-озвучного фильтра - продолжаем без прописи.")
 		Return True
 	EndIf
@@ -1865,37 +2300,67 @@ Func _SrtGetWavDurationMsFast($sWavPath)
 	Return Int(Round(($iDataSize / $iByteRate) * 1000.0))
 EndFunc
 
-Func _SrtPreflightSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir)
+Func _SrtWriteBlocksToSrt($sSrtPath, ByRef $aBlocks)
+	Local $sOut = ""
+	For $i = 0 To UBound($aBlocks) - 1
+		$sOut &= $aBlocks[$i][0] & @CRLF & $aBlocks[$i][3] & @CRLF & StringReplace($aBlocks[$i][5], @LF, @CRLF) & @CRLF & @CRLF
+	Next
+	Return _WriteUtf8NoBom($sSrtPath, $sOut)
+EndFunc
+
+Func _SrtAnalyzeSyncForecast(ByRef $aBlocks, $sWavDir, $sLangSuffix, _
+		ByRef $iValidCntOut, ByRef $iSeriousOverOut, ByRef $iMinorOverOut, ByRef $iCascadesOut, _
+		ByRef $aCulpritsOut, ByRef $aUntransOut, ByRef $sMajorReportOut, ByRef $sUntransReportOut)
+
+	$iValidCntOut = 0
+	$iSeriousOverOut = 0
+	$iMinorOverOut = 0
+	$iCascadesOut = 0
+	Dim $aCulpritsOut[0][2] ; [k][0] = blockIdx, [k][1] = targetMaxChars
+	Dim $aUntransOut[0]
+	$sMajorReportOut = ""
+	$sUntransReportOut = ""
+
 	Local $iN = UBound($aBlocks)
 	Local $aValid[0]
 	For $i = 0 To $iN - 1
 		If $aBlocks[$i][5] <> "" Then _ArrayAdd($aValid, $i)
 	Next
 	Local $iCnt = UBound($aValid)
-	If $iCnt < 3 Then Return True
+	$iValidCntOut = $iCnt
+	If $iCnt < 3 Then Return
 
 	Local $iEffStart = 0
 	Local $iConsec = 0
-	Local $iTotalOver = 0
-	Local $iCascades = 0
-	Local $sDetails = ""
+	Local $iPrevOverflow = 0
 
 	For $k = 0 To $iCnt - 1
 		Local $iIdx = $aValid[$k]
+		Local $sTxt = $aBlocks[$iIdx][5]
+		Local $sOneLine = StringReplace($sTxt, @LF, " / ")
+		Local $sWavName = StringFormat("srt_%04d.wav", $iIdx + 1)
+
+		; Проверка на непереведённый хвост (AutoIt + RegExp)
+		If _SrtHasUntranslatedScript($sTxt, $sLangSuffix) Then
+			_ArrayAdd($aUntransOut, $iIdx)
+			$sUntransReportOut &= "Блок #" & $aBlocks[$iIdx][0] & " [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
+					"  Текст: " & $sOneLine & @CRLF & _
+					"  Совет: перевести вручную в .srt (авто-доперевод не справился)." & @CRLF & @CRLF
+		EndIf
+
 		Local $iOrigStart = $aBlocks[$iIdx][1]
 		Local $iOrigEnd   = $aBlocks[$iIdx][2]
 		If $iEffStart < $iOrigStart Then $iEffStart = $iOrigStart
 
 		Local $iNextStart = ($k < $iCnt - 1) ? $aBlocks[$aValid[$k + 1]][1] : ($iOrigEnd + 10000)
-		Local $sWavName = StringFormat("srt_%04d.wav", $iIdx + 1)
 		Local $sWavPath = $sWavDir & "\" & $sWavName
 
 		Local $iEstMs = 0
 		If FileExists($sWavPath) And FileGetSize($sWavPath) > 1000 Then
 			$iEstMs = _SrtGetWavDurationMsFast($sWavPath)
 		EndIf
+		Local $iChars = StringLen(StringStripWS($sTxt, 7))
 		If $iEstMs <= 0 Then
-			Local $iChars = StringLen(StringStripWS($aBlocks[$iIdx][5], 7))
 			Local $fOrigSec = ($iOrigEnd - $iOrigStart) / 1000.0
 			If $fOrigSec < 0.4 Then $fOrigSec = 0.4
 			Local $fRate = (($iChars / $fOrigSec) > 16.0) ? 16.0 : 14.0
@@ -1903,40 +2368,205 @@ Func _SrtPreflightSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir)
 		EndIf
 
 		Local $iAvailMs = $iNextStart - $iEffStart
+		Local $iOwnSlotMs = $iNextStart - $iOrigStart
 		Local $iMinMs = Int(Round($iEstMs / $g_fSrtMaxAtempo))
+
 		If $iMinMs > $iAvailMs And $k < $iCnt - 1 Then
-			$iTotalOver += 1
-			$iConsec += 1
 			Local $iOverMs = ($iEffStart + $iMinMs) - $iNextStart
-			$sDetails &= "Блок #" & $aBlocks[$iIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
-					"  Прогноз WAV: ~" & $iEstMs & " мс (при x" & $g_fSrtMaxAtempo & ": " & $iMinMs & " мс), окно: " & $iAvailMs & " мс, перехлёст: +" & $iOverMs & " мс" & @CRLF & _
-					"  Текст: " & StringReplace($aBlocks[$iIdx][5], @LF, " / ") & @CRLF & @CRLF
-			If $iConsec = $g_iSrtMaxConsecShift Then $iCascades += 1
-			$iEffStart = $iEffStart + $iMinMs
+			Local $bIsVictim = ($iPrevOverflow > 150 And $iChars < 25)
+
+			If $iOverMs <= $g_iSrtMinorOverMs And $iConsec = 0 Then
+				; Мелкий шум < 150 мс без каскада - не пугаем пользователя
+				$iMinorOverOut += 1
+				$iPrevOverflow = 0
+				$iEffStart = $iEffStart + $iMinMs
+			Else
+				$iSeriousOverOut += 1
+				$iConsec += 1
+				If $iConsec = $g_iSrtMaxConsecShift Then $iCascadesOut += 1
+
+				; Виновник для авто-сжатия (длинная фраза с реальным перехлёстом, а не короткая жертва каскада)
+				If Not $bIsVictim And $iChars >= 25 And $iOverMs > 200 Then
+					Local $fSlotSec = ($iOwnSlotMs > 400 ? $iOwnSlotMs : 400) / 1000.0
+					Local $iTargetCh = Int(($fSlotSec * 14.0 * $g_fSrtMaxAtempo) * 0.88)
+					If $iTargetCh < 16 Then $iTargetCh = 16
+					If $iTargetCh < $iChars - 4 Then
+						Local $iCIdx = UBound($aCulpritsOut)
+						ReDim $aCulpritsOut[$iCIdx + 1][2]
+						$aCulpritsOut[$iCIdx][0] = $iIdx
+						$aCulpritsOut[$iCIdx][1] = $iTargetCh
+					EndIf
+				EndIf
+
+				; В отчёт включаем только реальные проблемы и корни каскадов (не жертв вроде «Как?»)
+				If Not $bIsVictim And ($iOverMs >= 250 Or $iConsec = 1) Then
+					Local $sHint = ($iChars >= 25) _
+							? "длинная фраза (" & $iChars & " симв.) - сократить в .srt" _
+							: "короткий выкрик в тесном окне - можно игнорировать, в озвучке чуть ускорится"
+					$sMajorReportOut &= "Блок #" & $aBlocks[$iIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
+							"  Прогноз WAV: ~" & $iEstMs & " мс (при x" & $g_fSrtMaxAtempo & ": " & $iMinMs & " мс), окно: " & $iAvailMs & " мс, перехлёст: +" & $iOverMs & " мс" & @CRLF & _
+							"  Текст: " & $sOneLine & @CRLF & _
+							"  Совет: " & $sHint & @CRLF & @CRLF
+				EndIf
+
+				$iPrevOverflow = $iOverMs
+				$iEffStart = $iEffStart + $iMinMs
+			EndIf
 		Else
 			$iConsec = 0
+			$iPrevOverflow = 0
 			Local $iUsedMs = ($iEstMs > $iAvailMs) ? $iAvailMs : $iEstMs
 			$iEffStart = $iEffStart + $iUsedMs
 		EndIf
 	Next
+EndFunc
 
-	Local $fOverPct = ($iTotalOver / $iCnt) * 100.0
-	_Log("[SRT][Pre-flight] Прогноз синхронизации: перехлёстов " & $iTotalOver & "/" & $iCnt & " (" & StringFormat("%.1f", $fOverPct) & "%), каскадов 3+ подряд: " & $iCascades & ".")
+Func _SrtPreflightSyncCheck(ByRef $aBlocks, $sSrtPath, $sWavDir, $sProjDir, $sLangSuffix = "ru", $sLangEng = "Russian")
+	Local $iCnt = 0, $iSerious = 0, $iMinor = 0, $iCascades = 0
+	Local $aCulprits[0][2], $aUntrans[0]
+	Local $sMajorRep = "", $sUntransRep = ""
 
-	; Стоп только если "совсем ни в какие ворота": >20% перехлёстов ИЛИ >=3 каскада
-	If $fOverPct > 20.0 Or $iCascades >= 3 Then
+	_SrtAnalyzeSyncForecast($aBlocks, $sWavDir, $sLangSuffix, $iCnt, $iSerious, $iMinor, $iCascades, $aCulprits, $aUntrans, $sMajorRep, $sUntransRep)
+	If $iCnt < 3 Then Return True
+
+	Local $fSerPct = ($iSerious / $iCnt) * 100.0
+	_Log("[SRT][Pre-flight] Первичный прогноз: значимых перехлёстов " & $iSerious & "/" & $iCnt & " (" & StringFormat("%.1f", $fSerPct) & "%), мелких (<" & $g_iSrtMinorOverMs & " мс): " & $iMinor & ", каскадов 3+: " & $iCascades & ", непереведённых: " & UBound($aUntrans) & ".")
+
+	; === Авто-лечение ДО вывода отчёта (Проход 2 сжатия CPS + авто-доперевод хвостов) ===
+	Local $iCulpCnt = UBound($aCulprits)
+	Local $iUntrCnt = UBound($aUntrans)
+	If ($iCulpCnt > 0 Or $iUntrCnt > 0) And FileExists($g_sLlamaExe) And $g_sLlmModel <> "" And FileExists($g_sLlmModel) Then
+		; Бэкап сырого перевода до авто-сжатия (Правило #2)
+		Local $sRawBackup = StringRegExpReplace($sSrtPath, "(?i)\.srt$", "") & "_raw.srt"
+		If Not FileExists($sRawBackup) Then
+			FileCopy($sSrtPath, $sRawBackup, 1)
+			_Log("[SRT][Auto-Heal] Сохранён бэкап до сжатия: " & StringRegExpReplace($sRawBackup, "^.*\\", ""))
+		EndIf
+
+		_Log("[SRT][Auto-Heal] Запуск авто-лечения: длинных виновников " & $iCulpCnt & ", непереведённых " & $iUntrCnt & "...")
+		If _LlamaStart($g_sLlmModel, 128) Then
+			Local $bModified = False
+
+			; 1. Авто-сжатие длинных виновников пачками (Проход 2 CPS)
+			If $iCulpCnt > 0 Then
+				Local $sCompSys = _SrtLoadCompressPrompt($sLangEng)
+				Local $iBatchSz = 10
+				Local $iBatches = Ceiling($iCulpCnt / $iBatchSz)
+				Local $iCompressed = 0
+
+				For $b = 0 To $iBatches - 1
+					If $g_bStopRequested Then ExitLoop
+					Local $iS = $b * $iBatchSz
+					Local $iE = $iS + $iBatchSz - 1
+					If $iE >= $iCulpCnt Then $iE = $iCulpCnt - 1
+
+					Local $sPay = ""
+					Local $iLocN = 0
+					For $k = $iS To $iE
+						$iLocN += 1
+						Local $iBIdx = $aCulprits[$k][0]
+						Local $iMaxCh = $aCulprits[$k][1]
+						Local $sOrigOne = StringReplace($aBlocks[$iBIdx][5], @LF, " ")
+						$sPay &= ($sPay <> "" ? @LF : "") & $iLocN & " [max " & $iMaxCh & "ch]: " & $sOrigOne
+					Next
+
+					GUICtrlSetData($idLblStatus, "Pre-flight авто-сжатие CPS: пачка " & ($b + 1) & " / " & $iBatches)
+					Local $sRespC = _SrtLlmTranslateBatchRequest($sCompSys, $sPay)
+					If $g_bStopRequested Then ExitLoop
+
+					If $sRespC <> "" Then
+						Local $aRL = StringSplit(StringReplace(StringReplace($sRespC, @CRLF, @LF), @CR, @LF), @LF, 2)
+						For $r = 0 To UBound($aRL) - 1
+							Local $aRM = StringRegExp($aRL[$r], "^\s*(\d+)\s*[:\.\)]\s*(.+)$", 1)
+							If Not @error And IsArray($aRM) Then
+								Local $iNum = Int($aRM[0]) - 1
+								If $iNum >= 0 And $iNum < $iLocN Then
+									Local $iGlobIdx = $aCulprits[$iS + $iNum][0]
+									Local $sNewTxt = StringStripWS(StringRegExpReplace($aRM[1], "(?i)^\[max\s+\d+ch\]\s*:?\s*", ""), 3)
+									$sNewTxt = _SrtSanitizeTranslatedLine($sNewTxt, "M")
+									If $sLangSuffix = "ru" Then $sNewTxt = _YoifyRussianText($sNewTxt)
+									If $sNewTxt <> "" And StringLen($sNewTxt) < StringLen($aBlocks[$iGlobIdx][5]) Then
+										$aBlocks[$iGlobIdx][5] = $sNewTxt
+										$iCompressed += 1
+										$bModified = True
+									EndIf
+								EndIf
+							EndIf
+						Next
+					EndIf
+				Next
+				_Log("[SRT][Auto-Heal] Сжато длинных реплик: " & $iCompressed & " из " & $iCulpCnt & ".")
+			EndIf
+
+			; 2. Авто-доперевод оставшихся непереведённых строк (с лимитом 2 попытки)
+			If $iUntrCnt > 0 And Not $g_bStopRequested Then
+				Local $iUntrFixed = 0
+				For $u = 0 To $iUntrCnt - 1
+					If $g_bStopRequested Then ExitLoop
+					Local $iUIdx = $aUntrans[$u]
+					GUICtrlSetData($idLblStatus, "Pre-flight авто-доперевод (" & ($u + 1) & "/" & $iUntrCnt & ")...")
+					Local $sFixU = _SrtRetranslateSingleLineBounded($aBlocks[$iUIdx][5], $sLangEng, $sLangSuffix, "M")
+					If $sLangSuffix = "ru" Then $sFixU = _YoifyRussianText($sFixU)
+					If $sFixU <> "" And $sFixU <> $aBlocks[$iUIdx][5] Then
+						$aBlocks[$iUIdx][5] = $sFixU
+						$bModified = True
+						If Not _SrtHasUntranslatedScript($sFixU, $sLangSuffix) Then $iUntrFixed += 1
+					EndIf
+				Next
+				_Log("[SRT][Auto-Heal] Допереведено хвостов: " & $iUntrFixed & " из " & $iUntrCnt & ".")
+			EndIf
+
+			_LlamaStop(True)
+
+			If $bModified Then
+				_SrtWriteBlocksToSrt($sSrtPath, $aBlocks)
+				; Повторный расчёт прогноза после авто-лечения
+				_SrtAnalyzeSyncForecast($aBlocks, $sWavDir, $sLangSuffix, $iCnt, $iSerious, $iMinor, $iCascades, $aCulprits, $aUntrans, $sMajorRep, $sUntransRep)
+				$fSerPct = ($iSerious / $iCnt) * 100.0
+				_Log("[SRT][Pre-flight] После авто-лечения: значимых перехлёстов " & $iSerious & "/" & $iCnt & " (" & StringFormat("%.1f", $fSerPct) & "%), каскадов 3+: " & $iCascades & ", непереведённых: " & UBound($aUntrans) & ".")
+			EndIf
+		EndIf
+	EndIf
+
+	If $g_bStopRequested Then Return False
+
+	; === Показываем отчёт, только если после авто-лечения всё ещё остались реальные проблемы ===
+	Local $iRemUntr = UBound($aUntrans)
+	If $fSerPct > 20.0 Or $iCascades >= 3 Or $iRemUntr > 0 Then
 		Local $sRep = $sProjDir & "\preflight_report.txt"
-		Local $sHdr = "=== PRE-FLIGHT ПРЕДУПРЕЖДЕНИЕ СИНХРОНИЗАЦИИ SRT ===" & @CRLF & _
-				"Перехлёстов по прогнозу: " & $iTotalOver & " из " & $iCnt & " (" & StringFormat("%.1f", $fOverPct) & "%)" & @CRLF & _
-				"Каскадов из " & $g_iSrtMaxConsecShift & "+ сдвигов подряд: " & $iCascades & @CRLF & _
-				"Рекомендуется сократить длинные реплики в .srt до запуска Drama 3." & @CRLF & @CRLF
-		_WriteUtf8NoBom($sRep, $sHdr & $sDetails)
+		Local $sHdr = "=== PRE-FLIGHT ОТЧЁТ СИНХРОНИЗАЦИИ SRT (v16) ===" & @CRLF & @CRLF & _
+				"ИНСТРУКЦИЯ - ЧТО ДЕЛАТЬ:" & @CRLF & _
+				"Авто-лечение уже попыталось сжать длинные фразы и доперевести хвосты (копия до правок: *_raw.srt)." & @CRLF & _
+				"Ниже остались только те блоки, которые реально мешают синхронизации. У вас 2 простых варианта:" & @CRLF & _
+				"  1) Открыть рабочий .srt, сократить только длинные фразы из Раздела 1 (и доперевести Раздел 2, если он есть)," & @CRLF & _
+				"     сохранить файл и снова нажать «ОЗВУЧИТЬ SRT»." & @CRLF & _
+				"  2) Если блок нужно убрать совсем: оставьте его номер и тайминг, удалите ТОЛЬКО текст реплики" & @CRLF & _
+				"     (не удаляйте блок целиком с таймингом, иначе собьётся нумерация готовых wav\srt_XXXX.wav)." & @CRLF & _
+				"  3) Ничего не править и озвучивать как есть - в диалоговом окне нажмите «Нет» (озвучить как есть)." & @CRLF & _
+				"============================================================" & @CRLF & @CRLF & _
+				"Статистика после авто-лечения:" & @CRLF & _
+				"  Значимых перехлёстов: " & $iSerious & " из " & $iCnt & " (" & StringFormat("%.1f", $fSerPct) & "%)" & @CRLF & _
+				"  Каскадов из " & $g_iSrtMaxConsecShift & "+ сдвигов подряд: " & $iCascades & @CRLF & _
+				"  Непереведённых строк: " & $iRemUntr & @CRLF & @CRLF
+
+		Local $sBody = ""
+		If $sMajorRep <> "" Then
+			$sBody &= "--- РАЗДЕЛ 1: ЧТО РЕАЛЬНО ТРЕБУЕТ ВНИМАНИЯ ---" & @CRLF & @CRLF & $sMajorRep
+		EndIf
+		If $sUntransRep <> "" Then
+			$sBody &= "--- РАЗДЕЛ 2: НЕПЕРЕВЕДЁННЫЕ СТРОКИ ---" & @CRLF & @CRLF & $sUntransRep
+		EndIf
+		$sBody &= "--- РАЗДЕЛ 3: МЕЛОЧЬ ---" & @CRLF & _
+				"Ещё " & $iMinor & " мелких сдвигов (< " & $g_iSrtMinorOverMs & " мс) - не критично, TTS подгонит темпом автоматически." & @CRLF
+
+		_WriteUtf8NoBom($sRep, $sHdr & $sBody)
 		ShellExecute($sRep)
 		Local $iAns = MsgBox(4 + 48, "Pre-flight проверка SRT", _
-				"Прогноз синхронизации выглядит плохо:" & @CRLF & _
-				"• Перехлёстов: " & $iTotalOver & " из " & $iCnt & " (" & StringFormat("%.1f", $fOverPct) & "%)" & @CRLF & _
-				"• Каскадов " & $g_iSrtMaxConsecShift & "+ сдвигов подряд: " & $iCascades & @CRLF & @CRLF & _
-				"Отчёт preflight_report.txt открыт." & @CRLF & _
+				"После авто-лечения в субтитрах ещё остались проблемы:" & @CRLF & _
+				"- Значимых перехлёстов: " & $iSerious & " из " & $iCnt & " (" & StringFormat("%.1f", $fSerPct) & "%)" & @CRLF & _
+				"- Каскадов " & $g_iSrtMaxConsecShift & "+ сдвигов подряд: " & $iCascades & @CRLF & _
+				"- Непереведённых строк: " & $iRemUntr & @CRLF & @CRLF & _
+				"Отчёт preflight_report.txt с инструкцией открыт." & @CRLF & _
 				"Остановить озвучку сейчас, чтобы подправить .srt? (Да = остановить, Нет = всё равно озвучить)", 0, $hGUI)
 		If $iAns = 6 Then Return False
 	EndIf
@@ -1980,16 +2610,24 @@ Func _SrtRollingSyncCheck(ByRef $aBlocks, $sWavDir, $sProjDir, ByRef $iOutConsec
 			Local $sEntry = "Блок #" & $aBlocks[$iIdx][0] & " (" & $sWavName & ") [" & $aBlocks[$iIdx][3] & "]" & @CRLF & _
 					"  Старт: " & _SrtMsToTime($iOrigStart) & " -> сдвинут на " & _SrtMsToTime($iEffStart) & @CRLF & _
 					"  WAV: " & $iDurMs & " мс (при x" & $g_fSrtMaxAtempo & ": " & $iMinMs & " мс), окно: " & $iAvailMs & " мс, перехлёст: +" & $iOverMs & " мс" & @CRLF & _
-					"  Текст: " & StringReplace($aBlocks[$iIdx][5], @LF, " / ") & @CRLF & @CRLF
+					"  Текст: " & StringReplace($aBlocks[$iIdx][5], @LF, " / ") & @CRLF & _
+					"  Что делать: сократите текст (или очистите только текст, оставив номер и тайминг) и удалите wav\" & $sWavName & @CRLF & @CRLF
 			$sChainLog &= $sEntry
 			$iEffStart = $iEffStart + $iMinMs
 
 			If $iConsec >= $g_iSrtMaxConsecShift Then
 				$iOutConsec = $iConsec
 				Local $sStopRep = $sProjDir & "\sync_stop_report.txt"
-				Local $sHdr = "=== ОСТАНОВКА СИНХРОНИЗАЦИИ SRT (3 СДВИГА ПОДРЯД, ЖИВОЙ КОНТРОЛЬ) ===" & @CRLF & _
+				Local $sHdr = "=== ОСТАНОВКА СИНХРОНИЗАЦИИ SRT (" & $iConsec & " СДВИГА ПОДРЯД, ЖИВОЙ КОНТРОЛЬ) ===" & @CRLF & _
 						"Обнаружено прямо во время озвучки Drama 3 - процесс остановлен досрочно." & @CRLF & _
-						"Порог ускорения: atempo <= " & $g_fSrtMaxAtempo & ", подряд сдвигов: " & $iConsec & @CRLF & @CRLF
+						"Порог ускорения: atempo <= " & $g_fSrtMaxAtempo & ", подряд сдвигов: " & $iConsec & @CRLF & @CRLF & _
+						"ИНСТРУКЦИЯ - ЧТО ДЕЛАТЬ:" & @CRLF & _
+						"  1) Откройте рабочий .srt и сократите текст проблемных блоков ниже (достаточно укоротить 1-2 самые длинные реплики в цепочке)." & @CRLF & _
+						"  2) Если блок нужно убрать совсем: оставьте его номер и тайминг, удалите ТОЛЬКО текст реплики" & @CRLF & _
+						"     (НЕ удаляйте блок целиком с номером и таймингом, иначе собьётся нумерация готовых wav\srt_XXXX.wav)." & @CRLF & _
+						"  3) Удалите в папке wav\ файлы srt_XXXX.wav только для изменённых/очищенных блоков (остальные подхватятся из кэша)." & @CRLF & _
+						"  4) Сохраните .srt и снова нажмите «ОЗВУЧИТЬ SRT»." & @CRLF & _
+						"============================================================" & @CRLF & @CRLF
 				_WriteUtf8NoBom($sStopRep, $sHdr & $sChainLog)
 				_Log("[SRT][RollingSync] СТОП! 3 сдвига подряд на " & $sWavName & " (Блок #" & $aBlocks[$iIdx][0] & "). Отчёт: " & $sStopRep)
 				ShellExecute($sStopRep)
@@ -2025,7 +2663,7 @@ Func _SrtRunDubbing()
 		MsgBox(16, "Озвучка SRT", "Не найден " & $g_sFfmpegExe, 0, $hGUI)
 		Return
 	EndIf
-	If $g_sDramaModel = "" Or Not FileExists($g_sDramaModel) Then
+	If Not _EnsureModelAvailable($g_sDramaModel, "tts") Then
 		MsgBox(48, "Озвучка SRT", "Не выбрана модель Drama 3 (.gguf)." & @CRLF & "Укажите путь в кнопке «Настройки...».", 0, $hGUI)
 		Return
 	EndIf
@@ -2072,10 +2710,20 @@ Func _SrtRunDubbing()
 
 	_Log("[SRT] Подготовка двуголосой озвучки (" & $iN & " блоков). Папка проекта: " & $sProjDir)
 
-	; Шаг 1: Анализ пола и эмоций через Qwen2.5-Omni (создаёт omni_cache.tsv и выгружается)
+	; Шаг 1: Анализ пола и эмоций через ONNX CPU (создаёт omni_cache.tsv)
 	Local $aMeta[1][4]
 	If Not _SrtEnsureOmniAnalysis($aBlocks, $sVidPath, $sProjDir, $aMeta) Then
 		_FinishPipeline("[SRT] Озвучка остановлена на этапе анализа аудио.")
+		Return
+	EndIf
+
+	; Шаг 1.5: Умный Pre-flight и авто-лечение (до сборки плана озвучки)
+	Local $sDubLangUi = StringStripWS(GUICtrlRead($idCmbSrtLang), 3)
+	If $sDubLangUi = "" Then $sDubLangUi = "Русский"
+	Local $sDubLangSfx = "ru", $sDubLangEng = "Russian"
+	_SrtGetLangInfo($sDubLangUi, $sDubLangSfx, $sDubLangEng)
+	If Not _SrtPreflightSyncCheck($aBlocks, $sSrtPath, $sWavDir, $sProjDir, $sDubLangSfx, $sDubLangEng) Then
+		_FinishPipeline("[SRT] Озвучка отменена по результатам Pre-flight проверки (см. preflight_report.txt).")
 		Return
 	EndIf
 
@@ -2144,11 +2792,7 @@ Func _SrtRunDubbing()
 			Return
 		EndIf
 
-		If Not _SrtPreflightSyncCheck($aBlocks, $sWavDir, $sProjDir) Then
-			DirRemove($sSeqOutDir, 1)
-			_FinishPipeline("[SRT] Озвучка отменена по результатам Pre-flight проверки (см. preflight_report.txt).")
-			Return
-		EndIf
+
 
 		Local $sJsonReqs = ""
 		For $r = 0 To $iTotalReqs - 1
@@ -2169,7 +2813,7 @@ Func _SrtRunDubbing()
 					'    }'
 		Next
 
-		If Not _CheckVramBeforeLaunch("Drama 3 (SRT)") Then
+		If Not _CheckVramBeforeLaunch("Drama 3 (SRT)", $g_sDramaModel, 4096) Then
 			DirRemove($sSeqOutDir, 1)
 			_FinishPipeline("[SRT] Озвучка отменена (недостаточно свободной VRAM).")
 			Return
@@ -2371,15 +3015,21 @@ Func _SrtSyncAndAssembleTrack(ByRef $aBlocks, $sWavDir, $sSyncDir, $sProjDir, $s
 					"  Старт факт: " & _SrtMsToTime($iEffStart) & " | WAV: " & StringFormat("%.2fс", $iWavMs / 1000.0) & _
 					" | Доступно до след.: " & StringFormat("%.2fс", $iAvailToNext / 1000.0) & _
 					" | Перехлест даже при atempo=" & $g_fSrtMaxAtempo & ": +" & $iOverflowMs & " мс" & @CRLF & _
-					"  Текст: " & StringReplace($aBlocks[$iBlkIdx][5], @LF, " / ") & @CRLF
+					"  Текст: " & StringReplace($aBlocks[$iBlkIdx][5], @LF, " / ") & @CRLF & _
+					"  Что делать: сократите текст (или очистите только текст, оставив номер и тайминг) и удалите wav\" & $sWavName & @CRLF
 			$sShiftChainReport &= $sEntry & @CRLF
 			$sAllShiftsLog &= $sEntry & @CRLF
 
 			If $iConsecShifts >= $g_iSrtMaxConsecShift Then
 				Local $sStopReport = $sProjDir & "\sync_stop_report.txt"
-				Local $sHeader = "ОСТАНОВКА СИНХРОНИЗАЦИИ SRT (" & $g_iSrtMaxConsecShift & " СДВИГА ПОДРЯД)" & @CRLF & _
-						"Превышен лимит ускорения atempo=" & $g_fSrtMaxAtempo & " на " & $g_iSrtMaxConsecShift & " последовательных репликах." & @CRLF & _
-						"Рекомендация: сократите текст этих реплик в .srt, удалите соответствующие srt_XXXX.wav в папке wav\ и повторите «ОЗВУЧИТЬ SRT»." & @CRLF & _
+				Local $sHeader = "=== ОСТАНОВКА СИНХРОНИЗАЦИИ SRT (" & $g_iSrtMaxConsecShift & " СДВИГА ПОДРЯД) ===" & @CRLF & _
+						"Превышен лимит ускорения atempo=" & $g_fSrtMaxAtempo & " на " & $g_iSrtMaxConsecShift & " последовательных репликах." & @CRLF & @CRLF & _
+						"ИНСТРУКЦИЯ - ЧТО ДЕЛАТЬ:" & @CRLF & _
+						"  1) Откройте рабочий .srt и сократите текст проблемных блоков ниже (достаточно укоротить 1-2 самые длинные реплики в цепочке)." & @CRLF & _
+						"  2) Если блок нужно убрать совсем: оставьте его номер и тайминг, удалите ТОЛЬКО текст реплики" & @CRLF & _
+						"     (НЕ удаляйте блок целиком с номером и таймингом, иначе собьётся нумерация готовых wav\srt_XXXX.wav)." & @CRLF & _
+						"  3) Удалите в папке wav\ файлы srt_XXXX.wav только для изменённых/очищенных блоков (остальные подхватятся из кэша)." & @CRLF & _
+						"  4) Сохраните .srt и снова нажмите «ОЗВУЧИТЬ SRT»." & @CRLF & _
 						"============================================================" & @CRLF & @CRLF
 				_WriteUtf8NoBom($sStopReport, $sHeader & $sShiftChainReport)
 				_Log("[SRT] СТОП СИНХРОНИЗАЦИИ: " & $g_iSrtMaxConsecShift & " сдвига подряд (блок #" & $aBlocks[$iBlkIdx][0] & "). Отчет: " & $sStopReport)
@@ -2557,6 +3207,8 @@ Func _SrtRunMixAndRemux()
 		Return
 	EndIf
 
+	_LoadSrtMixSettingsFromIni()
+
 	$g_bStopRequested = False
 	_SetActionButtonsState(True)
 	_PreventSleep(True)
@@ -2565,15 +3217,18 @@ Func _SrtRunMixAndRemux()
 
 	Local $iCh = 2, $iOrigAudCnt = 1
 	_SrtProbeAudioInfo($sVidPath, $iCh, $iOrigAudCnt)
+	Local $iOrigSubCnt = _SrtProbeSubtitleCount($sVidPath)
 
 	Local $sTmpOrigRaw  = $sProjDir & "\_mix_orig_raw.wav"
 	Local $sTmpOrigNorm = $sProjDir & "\_mix_orig_norm.wav"
 	Local $sTmpDubNorm  = $sProjDir & "\_mix_dub_norm.wav"
 	Local $sTmpMixM4a   = $sProjDir & "\_mix_final_ru.m4a"
+	Local $sTmpSubSrt   = $sProjDir & "\_mix_subs_ru.srt"
 	FileDelete($sTmpOrigRaw)
 	FileDelete($sTmpOrigNorm)
 	FileDelete($sTmpDubNorm)
 	FileDelete($sTmpMixM4a)
+	FileDelete($sTmpSubSrt)
 
 	Local $sDownmixAf = ""
 	If $iCh >= 8 Then
@@ -2640,16 +3295,58 @@ Func _SrtRunMixAndRemux()
 		FileDelete($sVidDir & "\._ru_wtest")
 	EndIf
 
+	Local $sLangUi = StringStripWS(GUICtrlRead($idCmbSrtLang), 3)
+	If $sLangUi = "" Then $sLangUi = "Русский"
+	Local $sLangSfx = "ru", $sLangEng = "Russian"
+	_SrtGetLangInfo($sLangUi, $sLangSfx, $sLangEng)
+	Local $sIsoLang = _SrtGetIsoLangCode($sLangSfx)
+
+	; Определяем файл переведённых субтитров для мягкого вшивания
+	Local $sEmbedSrt = $sSrtPath
+	If $sEmbedSrt = "" Or Not FileExists($sEmbedSrt) Then
+		Local $sMetaIni = $sProjDir & "\srt_project.ini"
+		If FileExists($sMetaIni) Then $sEmbedSrt = IniRead($sMetaIni, "SRT", "TranslatedSrt", "")
+	EndIf
+	Local $sSubCodec = ""
+	Local $sExtLow = StringLower($sExt)
+	Switch $sExtLow
+		Case ".mkv"
+			$sSubCodec = "srt"
+		Case ".mp4", ".mov"
+			$sSubCodec = "mov_text"
+		Case ".webm"
+			$sSubCodec = "webvtt"
+	EndSwitch
+	Local $bEmbedSubs = False
+	If $sEmbedSrt <> "" And FileExists($sEmbedSrt) Then
+		If $sSubCodec <> "" Then
+			If _SrtBuildCleanSubFile($sEmbedSrt, $sTmpSubSrt) Then $bEmbedSubs = True
+		Else
+			_Log("[SRT-Mix] Контейнер " & $sExtLow & " не поддерживает мягкие субтитры SRT — вшиваем только аудиодорожку.")
+		EndIf
+	EndIf
+
 	Local $iNewAudIdx = $iOrigAudCnt
-	Local $sCmdRemux = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -i "' & $sVidPath & '" -i "' & $sTmpMixM4a & '"' & _
-			' -map 0 -map 1:a:0 -c copy -disposition:a 0 -disposition:a:' & $iNewAudIdx & ' default' & _
-			' -metadata:s:a:' & $iNewAudIdx & ' language=rus -metadata:s:a:' & $iNewAudIdx & ' title="Russian"' & _
+	Local $iNewSubIdx = $iOrigSubCnt
+	Local $sSubInArg  = $bEmbedSubs ? (' -sub_charenc UTF-8 -i "' & $sTmpSubSrt & '"') : ""
+	Local $sSubMapArg = $bEmbedSubs ? (' -map 2:0') : ""
+	Local $sSubOptArg = $bEmbedSubs ? ( _
+			' -c:s:' & $iNewSubIdx & ' ' & $sSubCodec & _
+			' -disposition:s:' & $iNewSubIdx & ' 0' & _
+			' -metadata:s:s:' & $iNewSubIdx & ' language=' & $sIsoLang & _
+			' -metadata:s:s:' & $iNewSubIdx & ' title="' & $sLangEng & '"') : ""
+
+	Local $sCmdRemux = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -i "' & $sVidPath & '" -i "' & $sTmpMixM4a & '"' & $sSubInArg & _
+			' -map 0 -map 1:a:0' & $sSubMapArg & ' -c copy' & $sSubOptArg & _
+			' -disposition:a 0 -disposition:a:' & $iNewAudIdx & ' default' & _
+			' -metadata:s:a:' & $iNewAudIdx & ' language=' & $sIsoLang & ' -metadata:s:a:' & $iNewAudIdx & ' title="' & $sLangEng & '"' & _
 			' "' & $sOutVid & '"'
 
-	_Log("[SRT-Mix] Ремукс без перекодирования -> " & $sOutVid & " (новая дорожка a:" & $iNewAudIdx & " = rus default).")
+	Local $sSubLogNote = $bEmbedSubs ? (" + субтитры s:" & $iNewSubIdx & " = " & $sIsoLang & " (" & $sSubCodec & ", не default)") : ""
+	_Log("[SRT-Mix] Ремукс без перекодирования -> " & $sOutVid & " (новая дорожка a:" & $iNewAudIdx & " = " & $sIsoLang & " default" & $sSubLogNote & ").")
 	_SrtRunFfmpegWithStop($sCmdRemux, "Сведение (4/4): ремукс без перекодирования...")
 
-	_SrtCleanupMixTmp($sTmpOrigRaw, $sTmpOrigNorm, $sTmpDubNorm, $sTmpMixM4a)
+	_SrtCleanupMixTmp($sTmpOrigRaw, $sTmpOrigNorm, $sTmpDubNorm, $sTmpMixM4a, $sTmpSubSrt)
 
 	If $g_bStopRequested Then
 		_FinishPipeline("[SRT-Mix] Ремукс остановлен пользователем.")
@@ -2665,9 +3362,10 @@ Func _SrtRunMixAndRemux()
 	EndIf
 EndFunc
 
-Func _SrtCleanupMixTmp($s1, $s2, $s3, $s4)
+Func _SrtCleanupMixTmp($s1, $s2, $s3, $s4, $s5 = "")
 	FileDelete($s1)
 	FileDelete($s2)
 	FileDelete($s3)
 	FileDelete($s4)
+	If $s5 <> "" Then FileDelete($s5)
 EndFunc

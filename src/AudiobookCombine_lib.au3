@@ -1,5 +1,5 @@
 ﻿; =========================================================
-; AudiobookCombine v15b - Библиотека стабильных модулей
+; AudiobookCombine v16 - Библиотека стабильных модулей
 ; (GDI+, парсинг FB2/TXT, озвучка Drama 3, MP3, QC Whisper)
 ; Подключается через #include "AudiobookCombine_lib.au3"
 ; =========================================================
@@ -99,24 +99,370 @@ Func _GetNvidiaVram(ByRef $iTotalMB, ByRef $iUsedMB, ByRef $iFreeMB)
 	Return True
 EndFunc
 
-Func _CheckVramBeforeLaunch($sEngineName)
+Func _ShowVramContinueDialog($sEngineName, $iFreeMB, $iTotalMB, $iUsedMB, $iNeedMB)
+	GUISetState(@SW_DISABLE, $hGUI)
+	Local $hDlg = GUICreate("Мало свободной видеопамяти (VRAM)", 470, 196, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
+	GUISetBkColor($g_iClrSandBg, $hDlg)
+	GUISetFont(9, 400, 0, "Segoe UI")
+
+	Local $sMsg = "Перед запуском " & $sEngineName & " свободно " & $iFreeMB & " MiB VRAM (из " & $iTotalMB & " MiB, занято " & $iUsedMB & " MiB)." & @CRLF & _
+			"Рекомендуется свободно: не менее " & $iNeedMB & " MiB." & @CRLF & @CRLF & _
+			"Закройте лишние программы, использующие видеокарту, либо нажмите «Всё равно продолжить» (будет включён безопасный режим с выгрузкой слоёв в RAM)."
+	Local $idLbl = GUICtrlCreateLabel($sMsg, 14, 14, 442, 118)
+	GUICtrlSetBkColor($idLbl, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor($idLbl, $g_iClrSandText)
+
+	Local $idBtCont   = GUICtrlCreateButton("Всё равно продолжить", 174, 148, 174, 34)
+	Local $idBtCancel = GUICtrlCreateButton("Отмена", 356, 148, 100, 34)
+	GUICtrlSetBkColor($idBtCont, $g_iClrSandBtn)
+	GUICtrlSetColor($idBtCont, $g_iClrSandText)
+	GUICtrlSetFont($idBtCont, 9, 700, 0, "Segoe UI")
+	GUICtrlSetBkColor($idBtCancel, $g_iClrSandBtnStop)
+	GUICtrlSetColor($idBtCancel, $g_iClrSandText)
+	GUICtrlSetFont($idBtCancel, 9, 600, 0, "Segoe UI")
+
+	GUISetState(@SW_SHOW, $hDlg)
+
+	Local $bContinue = False
+	While 1
+		Switch GUIGetMsg()
+			Case $GUI_EVENT_CLOSE, $idBtCancel
+				$bContinue = False
+				ExitLoop
+			Case $idBtCont
+				$bContinue = True
+				ExitLoop
+		EndSwitch
+	WEnd
+
+	GUIDelete($hDlg)
+	GUISetState(@SW_ENABLE, $hGUI)
+	WinActivate($hGUI)
+	Return $bContinue
+EndFunc
+
+Func _CheckVramBeforeLaunch($sEngineName, $sModelPath = "", $iMinFreeMB = 0)
 	Local $iTotal = 0, $iUsed = 0, $iFree = 0
 	If Not _GetNvidiaVram($iTotal, $iUsed, $iFree) Then
 		_Log("ВНИМАНИЕ: не удалось проверить видеопамять через nvidia-smi перед запуском " & $sEngineName & " - продолжаем без проверки.")
 		Return True
 	EndIf
 
-	_Log("VRAM (nvidia-smi) перед запуском " & $sEngineName & ": занято " & $iUsed & " MiB, свободно " & $iFree & " MiB из " & $iTotal & " MiB.")
-	If $iUsed > $g_iVramUsedLimitMB Then
-		Local $sMsg = "Перед запуском " & $sEngineName & " занято " & $iUsed & " MiB видеопамяти (лимит: " & $g_iVramUsedLimitMB & " MiB)." & @CRLF & _
-				"Свободно: " & $iFree & " MiB из " & $iTotal & " MiB." & @CRLF & @CRLF & _
-				"Закройте программы, использующие видеокарту, и повторите запуск."
-		_Log("ОШИБКА: запуск " & $sEngineName & " остановлен - занято " & $iUsed & " MiB VRAM (лимит " & $g_iVramUsedLimitMB & " MiB, свободно " & $iFree & " MiB).")
-		MsgBox(48, "Видеопамять занята", $sMsg, 0, $hGUI)
+	Local $iNeedMB = $iMinFreeMB
+	If $iNeedMB <= 0 Then
+		If $sModelPath <> "" And FileExists($sModelPath) Then
+			Local $iFileMB = Int(FileGetSize($sModelPath) / 1048576)
+			If StringInStr(StringLower($sEngineName), "llama") > 0 Then
+				$iNeedMB = $iFileMB + 512
+			ElseIf StringInStr(StringLower($sEngineName), "drama") > 0 Then
+				$iNeedMB = 4096
+			Else
+				$iNeedMB = $iFileMB + 512
+			EndIf
+		Else
+			$iNeedMB = 2560
+		EndIf
+	EndIf
+
+	_Log("VRAM (nvidia-smi) перед запуском " & $sEngineName & ": свободно " & $iFree & " MiB из " & $iTotal & " MiB (занято " & $iUsed & " MiB, нужно ~" & $iNeedMB & " MiB).")
+	If $iFree < $iNeedMB Then
+		_Log("ВНИМАНИЕ: мало свободной VRAM (" & $iFree & " MiB < " & $iNeedMB & " MiB) для " & $sEngineName & ".")
+		If _ShowVramContinueDialog($sEngineName, $iFree, $iTotal, $iUsed, $iNeedMB) Then
+			_Log("Пользователь выбрал «Всё равно продолжить» при свободной VRAM " & $iFree & " MiB.")
+			Return True
+		EndIf
+		_Log("Запуск " & $sEngineName & " отменён пользователем из-за нехватки свободной VRAM.")
 		Return False
 	EndIf
 
 	Return True
+EndFunc
+
+; =========================================================
+; АВТО-СКАЧИВАНИЕ МОДЕЛЕЙ ИЗ models\download.ini (curl.exe)
+; =========================================================
+
+Func _GetModelIniInfo($sModelPath, ByRef $sUrlOut, ByRef $sSizeGbOut, ByRef $sRoleOut, ByRef $iVramMinOut, ByRef $iThinkingOut)
+	$sUrlOut = ""
+	$sSizeGbOut = ""
+	$sRoleOut = ""
+	$iVramMinOut = 0
+	$iThinkingOut = -1
+
+	Local $sIni = $g_sDownloadIniFile
+	If Not FileExists($sIni) Or $sModelPath = "" Then Return False
+
+	Local $sFileName = StringRegExpReplace($sModelPath, "^.*\\", "")
+	Local $sUrl = StringStripWS(IniRead($sIni, $sFileName, "url", ""), 3)
+	If $sUrl = "" Then
+		; Регистронезависимый поиск секции по имени файла
+		Local $aSecs = IniReadSectionNames($sIni)
+		If Not @error And IsArray($aSecs) Then
+			For $i = 1 To $aSecs[0]
+				If StringLower($aSecs[$i]) = StringLower($sFileName) Then
+					$sFileName = $aSecs[$i]
+					$sUrl = StringStripWS(IniRead($sIni, $sFileName, "url", ""), 3)
+					ExitLoop
+				EndIf
+			Next
+		EndIf
+	EndIf
+	If $sUrl = "" Then Return False
+
+	$sUrlOut      = $sUrl
+	$sSizeGbOut   = StringStripWS(IniRead($sIni, $sFileName, "size_gb", "?"), 3)
+	$sRoleOut     = StringLower(StringStripWS(IniRead($sIni, $sFileName, "role", ""), 3))
+	$iVramMinOut  = Int(Number(IniRead($sIni, $sFileName, "vram_min", "0")))
+	$iThinkingOut = Int(Number(IniRead($sIni, $sFileName, "thinking", "0")))
+	Return True
+EndFunc
+
+Func _IsThinkingModel($sModelPath)
+	Local $sUrl = "", $sSize = "", $sRole = "", $iVram = 0, $iThink = -1
+	If _GetModelIniInfo($sModelPath, $sUrl, $sSize, $sRole, $iVram, $iThink) And $iThink >= 0 Then
+		Return ($iThink = 1)
+	EndIf
+	Local $sLow = StringLower(StringRegExpReplace($sModelPath, "^.*\\", ""))
+	If StringRegExp($sLow, "(gemma[\-_]?4|qwen3|deepseek[\-_]?r1|qwq)") Then Return True
+	Return False
+EndFunc
+
+Func _FindDefaultModelInIni($sRole, $fAvailVramGB = 8.0)
+	Local $sIni = $g_sDownloadIniFile
+	If Not FileExists($sIni) Then Return ""
+	Local $aSecs = IniReadSectionNames($sIni)
+	If @error Or Not IsArray($aSecs) Then Return ""
+
+	Local $sBestFit = ""
+	Local $iBestVram = -1
+	Local $sSmallest = ""
+	Local $iSmallVram = 9999
+
+	For $i = 1 To $aSecs[0]
+		Local $sSec = $aSecs[$i]
+		Local $sR = StringLower(StringStripWS(IniRead($sIni, $sSec, "role", ""), 3))
+		If $sR <> StringLower($sRole) Then ContinueLoop
+		Local $iV = Int(Number(IniRead($sIni, $sSec, "vram_min", "8")))
+		If $iV < $iSmallVram Then
+			$iSmallVram = $iV
+			$sSmallest = $sSec
+		EndIf
+		; Допуск +1.5 ГБ, чтобы карта на 16 ГБ (~15.4 ГБ свободно) попадала в профиль vram_min=16
+		If $iV <= ($fAvailVramGB + 1.5) And $iV > $iBestVram Then
+			$iBestVram = $iV
+			$sBestFit = $sSec
+		EndIf
+	Next
+
+	Return ($sBestFit <> "") ? $sBestFit : $sSmallest
+EndFunc
+
+Func _EnsureModelAvailable(ByRef $sModelPath, $sRole)
+	$sModelPath = StringStripWS($sModelPath, 3)
+	If $sModelPath <> "" And FileExists($sModelPath) Then Return True
+
+	If Not FileExists($g_sDownloadIniFile) Then
+		_Log("[Download] ВНИМАНИЕ: файл реестра моделей не найден: " & $g_sDownloadIniFile)
+		Return False
+	EndIf
+
+	Local $iTotal = 0, $iUsed = 0, $iFree = 0
+	Local $fVramGB = 8.0
+	If _GetNvidiaVram($iTotal, $iUsed, $iFree) And $iFree > 0 Then
+		$fVramGB = $iFree / 1024.0
+	ElseIf $g_iDetectedVramMB > 0 Then
+		$fVramGB = $g_iDetectedVramMB / 1024.0
+	EndIf
+
+	Local $sTargetPath = $sModelPath
+	Local $sUrl = "", $sSizeGb = "", $sIniRole = "", $iVramMin = 0, $iThinking = 0
+	Local $bFoundInIni = False
+
+	If $sTargetPath <> "" Then
+		$bFoundInIni = _GetModelIniInfo($sTargetPath, $sUrl, $sSizeGb, $sIniRole, $iVramMin, $iThinking)
+		If Not $bFoundInIni Then
+			_Log("[Download] Указанная модель не найдена на диске и отсутствует в download.ini (" & $sTargetPath & ") - подбор модели по умолчанию для роли " & $sRole & "...")
+			$sTargetPath = ""
+		EndIf
+	EndIf
+
+	If $sTargetPath = "" Then
+		Local $sDefFile = _FindDefaultModelInIni($sRole, $fVramGB)
+		If $sDefFile = "" Then
+			_Log("[Download] ВНИМАНИЕ: в models\download.ini нет записей для роли " & $sRole & ".")
+			Return False
+		EndIf
+		$sTargetPath = $g_sModelsDir & "\" & $sDefFile
+		If FileExists($sTargetPath) Then
+			$sModelPath = $sTargetPath
+			_SaveSettings()
+			_Log("Автоподхват модели (" & $sRole & ") из models\: " & $sDefFile)
+			Return True
+		EndIf
+		$bFoundInIni = _GetModelIniInfo($sTargetPath, $sUrl, $sSizeGb, $sIniRole, $iVramMin, $iThinking)
+	EndIf
+
+	If Not $bFoundInIni Then Return False
+
+	Local $sFileName = StringRegExpReplace($sTargetPath, "^.*\\", "")
+	Local $iAns = MsgBox(4 + 32, "Загрузка модели (" & StringUpper($sRole) & ")", _
+			"Модель " & $sFileName & " не найдена в папке models\." & @CRLF & @CRLF & _
+			"Скачать (~" & $sSizeGb & " ГБ) с HuggingFace?" & @CRLF & _
+			"Поддерживается докачка при обрыве связи (*.part).", 0, $hGUI)
+	If $iAns <> 6 Then Return False
+
+	DirCreate($g_sModelsDir)
+	Local $sFinalPath = $g_sModelsDir & "\" & $sFileName
+	Local $sPartPath  = $sFinalPath & ".part"
+
+	Local $sCurlExe = @SystemDir & "\curl.exe"
+	If Not FileExists($sCurlExe) Then $sCurlExe = "curl.exe"
+
+	Local $sCmd = '"' & $sCurlExe & '" -L -C - --fail --retry 3 -o "' & $sPartPath & '" "' & $sUrl & '"'
+	_Log("[Download] Старт загрузки " & $sFileName & " (~" & $sSizeGb & " ГБ): " & $sUrl)
+	GUICtrlSetData($idLblStatus, "Загрузка модели " & $sFileName & " (~" & $sSizeGb & " ГБ)...")
+	GUICtrlSetData($idProgress, 0)
+
+	_PreventSleep(True)
+	$g_iRunningPid = Run($sCmd, $g_sModelsDir, @SW_HIDE, $STDERR_MERGED)
+	If $g_iRunningPid = 0 Then
+		_PreventSleep(False)
+		_Log("[Download] ОШИБКА: не удалось запустить curl.exe")
+		MsgBox(16, "Загрузка модели", "Не удалось запустить системный curl.exe.", 0, $hGUI)
+		Return False
+	EndIf
+
+	Local $hTimer = TimerInit()
+	Local $iLastTick = TimerInit()
+	Local $fExpectedBytes = Number(StringReplace($sSizeGb, ",", ".")) * 1073741824.0
+	Local $bCancelled = False
+
+	While ProcessExists($g_iRunningPid)
+		Switch GUIGetMsg()
+			Case $GUI_EVENT_CLOSE
+				$bCancelled = True
+				$g_bStopRequested = True
+				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+				_PreventSleep(False)
+				_SaveSettings()
+				Exit
+			Case $idBtnStop
+				$bCancelled = True
+				$g_bStopRequested = True
+				RunWait(@ComSpec & " /c taskkill /F /T /PID " & $g_iRunningPid, "", @SW_HIDE)
+				ExitLoop
+		EndSwitch
+
+		If TimerDiff($iLastTick) > 800 Then
+			$iLastTick = TimerInit()
+			Local $iCurBytes = FileExists($sPartPath) ? FileGetSize($sPartPath) : 0
+			Local $fCurMB = $iCurBytes / 1048576.0
+			Local $iPct = ($fExpectedBytes > 0) ? Int(($iCurBytes / $fExpectedBytes) * 100) : 0
+			If $iPct > 99 Then $iPct = 99
+			GUICtrlSetData($idProgress, $iPct)
+			GUICtrlSetData($idLblStatus, "Загрузка " & $sFileName & ": " & StringFormat("%.0f", $fCurMB) & " МБ (" & $iPct & "%)")
+			GUICtrlSetData($idLblTimer, "Прошло: " & _FormatDuration(Int(TimerDiff($hTimer) / 1000)))
+		EndIf
+		Sleep(40)
+	WEnd
+
+	$g_iRunningPid = 0
+	_PreventSleep(False)
+
+	If $bCancelled Then
+		_Log("[Download] Загрузка прервана пользователем. Недокачанный файл оставлен для докачки: " & $sPartPath)
+		Return False
+	EndIf
+
+	If FileExists($sPartPath) And FileGetSize($sPartPath) > 1048576 Then
+		If FileMove($sPartPath, $sFinalPath, 1) Then
+			$sModelPath = $sFinalPath
+			_SaveSettings()
+			GUICtrlSetData($idProgress, 100)
+			_Log("[Download] Модель успешно загружена: " & $sFinalPath)
+			Return True
+		EndIf
+	EndIf
+
+	_Log("[Download] ОШИБКА: загрузка " & $sFileName & " не завершилась корректно. Проверьте интернет/прокси и ссылку в models\download.ini.")
+	MsgBox(16, "Ошибка загрузки", "Не удалось скачать модель " & $sFileName & "." & @CRLF & "Проверьте соединение с HuggingFace и ссылки в models\download.ini.", 0, $hGUI)
+	Return False
+EndFunc
+
+; =========================================================
+; СЛОВАРНАЯ ЁФИКАЦИЯ (prompts\yo_dict.txt, без LLM)
+; =========================================================
+
+Func _EnsureYoDictLoaded()
+	If IsObj($g_oYoDict) Then Return True
+	$g_oYoDict = ObjCreate("Scripting.Dictionary")
+	If Not IsObj($g_oYoDict) Then Return False
+	If Not FileExists($g_sYoDictFile) Then Return False
+
+	Local $sRaw = _ReadTextAutoEncoding($g_sYoDictFile)
+	$sRaw = StringReplace(StringReplace($sRaw, @CRLF, @LF), @CR, @LF)
+	Local $aLines = StringSplit($sRaw, @LF, 2)
+	For $i = 0 To UBound($aLines) - 1
+		Local $sL = StringStripWS($aLines[$i], 3)
+		If $sL = "" Or StringLeft($sL, 1) = "#" Or StringLeft($sL, 1) = ";" Then ContinueLoop
+		Local $iEq = StringInStr($sL, "=")
+		If $iEq < 2 Then ContinueLoop
+		Local $sK = StringLower(StringStripWS(StringLeft($sL, $iEq - 1), 3))
+		Local $sV = StringLower(StringStripWS(StringMid($sL, $iEq + 1), 3))
+		If $sK <> "" And $sV <> "" And Not $g_oYoDict.Exists($sK) Then
+			$g_oYoDict.Add($sK, $sV)
+		EndIf
+	Next
+	Return ($g_oYoDict.Count > 0)
+EndFunc
+
+Func _YoApplyCase($sOrig, $sYoLower)
+	If StringUpper($sOrig) == $sOrig Then Return StringUpper($sYoLower)
+	Local $sFirst = StringLeft($sOrig, 1)
+	If StringUpper($sFirst) == $sFirst And Not (StringLower($sFirst) == $sFirst) Then
+		Return StringUpper(StringLeft($sYoLower, 1)) & StringMid($sYoLower, 2)
+	EndIf
+	Return $sYoLower
+EndFunc
+
+Func _YoifyRussianText($sText)
+	If $sText = "" Then Return ""
+	If Not _EnsureYoDictLoaded() Then Return $sText
+
+	Local $iLen = StringLen($sText)
+	Local $sOut = ""
+	Local $iPos = 1
+
+	While $iPos <= $iLen
+		Local $aTok = StringRegExp($sText, "(\[[^\]]*\]|<[^>]*>|[А-Яа-яЁё]+)", 1, $iPos)
+		Local $iErr = @error
+		Local $iEnd = @extended
+		If $iErr Or Not IsArray($aTok) Or $iEnd <= $iPos Then
+			$sOut &= StringMid($sText, $iPos)
+			ExitLoop
+		EndIf
+
+		Local $sMatch = $aTok[0]
+		Local $iStart = $iEnd - StringLen($sMatch)
+		If $iStart > $iPos Then $sOut &= StringMid($sText, $iPos, $iStart - $iPos)
+
+		Local $sFirstCh = StringLeft($sMatch, 1)
+		If $sFirstCh = "[" Or $sFirstCh = "<" Then
+			$sOut &= $sMatch
+		Else
+			Local $sLow = StringLower($sMatch)
+			If StringInStr($sLow, "е") > 0 And StringInStr($sLow, "ё") = 0 And $g_oYoDict.Exists($sLow) Then
+				$sOut &= _YoApplyCase($sMatch, $g_oYoDict.Item($sLow))
+			Else
+				$sOut &= $sMatch
+			EndIf
+		EndIf
+
+		$iPos = $iEnd
+	WEnd
+
+	Return $sOut
 EndFunc
 
 Func _AddVoiceFromMp3()
@@ -1235,11 +1581,11 @@ Func _GenerateWavBatch($sTextDir, $sWavDir, $bSkipDone)
 		Return False
 	EndIf
 
-	Local $sModelPath = StringStripWS($g_sDramaModel, 3)
-	If $sModelPath = "" Or Not FileExists($sModelPath) Then
+	If Not _EnsureModelAvailable($g_sDramaModel, "tts") Then
 		_Log("ОШИБКА: не выбрана или не найдена модель Drama 3 (.gguf) - укажите путь в меню «Настройки...»")
 		Return False
 	EndIf
+	Local $sModelPath = StringStripWS($g_sDramaModel, 3)
 
 	; Загружаем референс Автора (обязателен)
 	Local $sAuthorWav = "", $sAuthorRef = ""
@@ -1348,7 +1694,7 @@ Func _GenerateWavBatch($sTextDir, $sWavDir, $bSkipDone)
 		Return True
 	EndIf
 
-	If Not _CheckVramBeforeLaunch("Drama 3") Then
+	If Not _CheckVramBeforeLaunch("Drama 3", $sModelPath, 4096) Then
 		DirRemove($sSeqOutDir, 1)
 		Return False
 	EndIf

@@ -2,10 +2,10 @@
 #Region ;**** Directives created by AutoIt3Wrapper_GUI ****
 #AutoIt3Wrapper_Icon=assets\microphone.ico
 #AutoIt3Wrapper_UseX64=y
-#AutoIt3Wrapper_Res_Description=AudiobookCombine v15b - Fish Audio Drama 3 + SRT
-#AutoIt3Wrapper_Res_Fileversion=15.0.0.0
+#AutoIt3Wrapper_Res_Description=AudiobookCombine v16 - Fish Audio Drama 3 + SRT
+#AutoIt3Wrapper_Res_Fileversion=16.0.0.0
 #AutoIt3Wrapper_Res_ProductName=AudiobookCombine
-#AutoIt3Wrapper_Res_ProductVersion=15.0.0.0
+#AutoIt3Wrapper_Res_ProductVersion=16.0.0.0
 #EndRegion ;**** Directives created by AutoIt3Wrapper_GUI ****
 
 #include <GUIConstantsEx.au3>
@@ -50,6 +50,10 @@ Global Const $g_sPass2PromptFile   = $g_sPromptsDir & "\pass2_roles.txt"
 Global Const $g_sPass3PromptFile   = $g_sPromptsDir & "\pass3_emotions.txt"
 Global Const $g_sEmotionsFile      = $g_sPromptsDir & "\emotions.txt"
 Global Const $g_sSrtTransPromptFile = $g_sPromptsDir & "\srt_translate.txt"
+Global Const $g_sSrtGlossPromptFile = $g_sPromptsDir & "\srt_glossary.txt"
+Global Const $g_sSrtCompPromptFile  = $g_sPromptsDir & "\srt_compress.txt"
+Global Const $g_sYoDictFile         = $g_sPromptsDir & "\yo_dict.txt"
+Global Const $g_sDownloadIniFile    = $g_sModelsDir & "\download.ini"
 Global Const $g_iQcSuspThreshold   = 30
 Global Const $g_sOutputDir         = $g_sBaseDir & "\output"
 Global Const $g_sIniFile           = $g_sBaseDir & "\settings.ini"
@@ -67,7 +71,7 @@ Global Const $g_sLlamaLogFile      = $g_sBaseDir & "\llama_server.log"
 Global Const $g_iLlamaPort         = 8081
 Global Const $g_sLlamaUrl          = "http://127.0.0.1:" & $g_iLlamaPort
 Global Const $g_iLlamaLogMaxBytes  = 2097152 ; 2 МБ
-Global Const $g_iVramUsedLimitMB   = 2048    ; жесткий стоп при занятой VRAM > 2048 MiB
+Global $g_oYoDict                  = 0       ; кэш словаря ёфикации (Scripting.Dictionary)
 
 ; === Глобальные переменные ===
 Global $g_iDetectedVramMB = 0
@@ -99,21 +103,23 @@ Global Const $g_iSrtTransBatch     = 12
 Global Const $g_fSrtTargetLufs     = -16.0
 Global Const $g_fSrtTargetTp       = -1.5
 Global Const $g_fSrtTargetLra      = 11.0
-Global Const $g_fSrtDuckLevel      = 0.30
-Global Const $g_fSrtDuckHoldSec    = 0.50
+Global $g_fSrtDuckLevel            = 0.30 ; Читается из settings.ini ([SRT_Mix] DuckLevel)
+Global $g_fSrtDuckHoldSec          = 0.50 ; Читается из settings.ini ([SRT_Mix] DuckHoldSec)
 Global Const $g_fSrtLimiterLimit   = 0.95
 Global Const $g_iSrtNonLatinMaxDel = 4
 Global Const $g_sSrtOutSuffix      = "_ru"
 Global Const $g_iSrtTimingGapMs    = 25
-Global Const $g_iSrtVoiceoverDelayMs = 250 ; Задержка русской озвучки (мс) для закадрового эффекта (0 = отключить)
-Global Const $g_sSrtDefaultAsrLang = "en"
+Global $g_iSrtVoiceoverDelayMs     = 250  ; Читается из settings.ini ([SRT_Mix] VoiceoverDelayMs)
+Global Const $g_sSrtDefaultAsrLang   = "en"
+Global Const $g_iSrtRetransMaxRetries = 2    ; лимит авто-доперевода строк без кириллицы
+Global Const $g_iSrtMinorOverMs       = 150  ; порог мелкого шума перехлёста (мс)
 
 _EnsureDirs()
 _GDIPlus_Startup()
 _InitBgCanvas()
 
 ; === Создание окна 960x720 ===
-Global $hGUI = GUICreate("Аудиокнижный комбайн v15b - Drama 3", 960, 720, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU, $WS_MINIMIZEBOX))
+Global $hGUI = GUICreate("Аудиокнижный комбайн v16 - Drama 3", 960, 720, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU, $WS_MINIMIZEBOX))
 If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 GUISetFont(9, 400, 0, "Segoe UI")
 
@@ -128,7 +134,7 @@ EndIf
 ; =========================================================
 ; 1. ВЕРХНИЙ ЯРУС - Статус, лампочки, настройки, проекты и VU-метр
 ; =========================================================
-GUICtrlCreateLabel("АУДИОКНИЖНЫЙ КОМБАЙН v15b  |  FISH DRAMA 3", 72, 24, 580, 24)
+GUICtrlCreateLabel("АУДИОКНИЖНЫЙ КОМБАЙН v16  |  FISH DRAMA 3", 72, 24, 580, 24)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 12, 700, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x2B2118)
@@ -155,12 +161,12 @@ GUICtrlSetColor(-1, 0x2B2118)
 Global $idLampLlama = GUICtrlCreatePic("", 72, 88, 24, 24)
 _SetPngOnPic($idLampLlama, $g_sPngOff, 72, 88, 24, 24)
 
-Global $idLblLlama = GUICtrlCreateLabel("llama.cpp:", 102, 92, 68, 18)
+Global $idLblLlama = GUICtrlCreateLabel("llama.cpp:", 102, 92, 82, 18)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetFont(-1, 9, 600, 0, "Segoe UI")
 GUICtrlSetColor(-1, 0x2B2118)
 
-Global $idLblLlamaSt = GUICtrlCreateLabel("проверка...", 172, 92, 256, 18)
+Global $idLblLlamaSt = GUICtrlCreateLabel("проверка...", 186, 92, 150, 18)
 GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 GUICtrlSetColor(-1, 0x4A3C2C)
 
@@ -328,15 +334,15 @@ GUICtrlSetTip($idBtnVideo, "Выбрать видеофайл вручную")
 _MakeLabel("Язык перевода:", $iRightX, $iSrtY, 150, 18)
 Global $idCmbSrtLang = GUICtrlCreateCombo("", $iRightX, $iSrtY + 18, 150, 24, BitOR($CBS_DROPDOWN, $WS_VSCROLL))
 GUICtrlSetData($idCmbSrtLang, "Русский|Татарский|Казахский|Грузинский|Армянский", "Русский")
-GUICtrlSetTip($idCmbSrtLang, "Выберите язык перевода из списка или введите свой вручную")
+GUICtrlSetTip($idCmbSrtLang, "Выберите язык перевода из списка или впишите любой язык руками")
 
-Global $idBtnSrtTrans = GUICtrlCreateButton("Перевод", $iRightX + 156, $iSrtY + 17, 104, 24)
+Global $idBtnSrtTrans = GUICtrlCreateButton("Перевод", $iRightX + 156, $iSrtY + 6, 104, 36)
 GUICtrlSetBkColor($idBtnSrtTrans, $g_iClrSandBtn)
 GUICtrlSetColor($idBtnSrtTrans, $g_iClrSandText)
-GUICtrlSetFont($idBtnSrtTrans, 9, 600, 0, "Segoe UI")
-GUICtrlSetTip($idBtnSrtTrans, "Пакетный перевод .srt через локальную LLM с учетом пола диктора и проверкой trans_<lang>.tsv")
+GUICtrlSetFont($idBtnSrtTrans, 9, 700, 0, "Segoe UI")
+GUICtrlSetTip($idBtnSrtTrans, "Пакетный перевод .srt через локальную LLM с глоссарием, скользящим контекстом и словарной ёфикацией")
 
-Global $idBtnSrtFiles = GUICtrlCreateButton("Файлы " & ChrW(0x25BE), $iRightX + 266, $iSrtY + 17, 90, 24)
+Global $idBtnSrtFiles = GUICtrlCreateButton("Файлы " & ChrW(0x25BE), $iRightX + 266, $iSrtY + 6, 90, 36)
 GUICtrlSetBkColor($idBtnSrtFiles, $g_iClrSandBtn)
 GUICtrlSetColor($idBtnSrtFiles, $g_iClrSandText)
 GUICtrlSetFont($idBtnSrtFiles, 9, 600, 0, "Segoe UI")
@@ -387,7 +393,7 @@ _LoadSettings()
 _UpdateVoiceTooltips()
 GUISetState(@SW_SHOW, $hGUI)
 
-_Log("Комбайн v15b запущен. Рабочая папка: " & $g_sBaseDir)
+_Log("Комбайн v16 запущен. Рабочая папка: " & $g_sBaseDir)
 _CheckEnvironment()
 
 ; === Главный цикл ===
@@ -1069,10 +1075,8 @@ Func _CheckEnvironment()
 			If $bHasNv Then
 				GUICtrlSetData($idLblCuda, "CUDA: " & $g_sGpuName & " (" & $fGb & " ГБ VRAM -> авто " & $g_iAutoCpuLayers & " слоев в RAM)")
 				_Log("CUDA готов: " & $g_sGpuName & " (" & $g_iDetectedVramMB & " MiB). Авто-профиль: --moe-cpu-expert-layers " & $g_iAutoCpuLayers)
-				_Log("VRAM (nvidia-smi): занято " & $iNvUsed & " MiB, свободно " & $iNvFree & " MiB из " & $iNvTotal & " MiB.")
-				If $iNvUsed > $g_iVramUsedLimitMB Then
-					_Log("ВНИМАНИЕ: занято больше " & $g_iVramUsedLimitMB & " MiB VRAM - перед запуском LLM или Drama 3 освободите видеопамять.")
-				EndIf
+				Local $sVramTier = ($iNvFree >= 16000) ? "16+ ГБ" : (($iNvFree >= 11000) ? "16 ГБ" : "8 ГБ")
+				_Log("VRAM (nvidia-smi): свободно " & $iNvFree & " MiB из " & $iNvTotal & " MiB (занято " & $iNvUsed & " MiB) -> рекомендуемый профиль LLM: " & $sVramTier & ".")
 			Else
 				GUICtrlSetData($idLblCuda, "CUDA: " & $g_sGpuName & " (" & $fGb & " ГБ VRAM -> авто " & $g_iAutoCpuLayers & " слоев в RAM)")
 				_Log("CUDA готов: " & $g_sGpuName & " (" & $g_iDetectedVramMB & " MiB). Авто-профиль: --moe-cpu-expert-layers " & $g_iAutoCpuLayers)
@@ -1092,11 +1096,11 @@ EndFunc
 Func _CheckLlamaServer()
 	If FileExists($g_sLlamaExe) Then
 		_SetPngOnPic($idLampLlama, $g_sPngGreen, 72, 88, 24, 24)
-		GUICtrlSetData($idLblLlamaSt, "готов (Bin\llama.cpp\llama-server.exe)")
+		GUICtrlSetData($idLblLlamaSt, "готов")
 		_Log("llama-server готов: " & $g_sLlamaExe)
 	Else
 		_SetPngOnPic($idLampLlama, $g_sPngRed, 72, 88, 24, 24)
-		GUICtrlSetData($idLblLlamaSt, "не найден Bin\llama.cpp\llama-server.exe")
+		GUICtrlSetData($idLblLlamaSt, "не найден llama-server.exe")
 		_Log("ОШИБКА: не найден " & $g_sLlamaExe)
 	EndIf
 EndFunc
@@ -1133,7 +1137,10 @@ Func _ResolveModelPathFromIni($sVal)
 EndFunc
 
 Func _LoadSettings()
-	If Not FileExists($g_sIniFile) Then Return
+	If Not FileExists($g_sIniFile) Then
+		_LoadSrtMixSettingsFromIni()
+		Return
+	EndIf
 
 	Local $sActiveProj = IniRead($g_sIniFile, "Paths", "ActiveProjDir", "")
 	If $sActiveProj <> "" And FileExists($sActiveProj & "\project.ini") And FileExists($sActiveProj & "\chunks") Then
@@ -1196,6 +1203,83 @@ Func _LoadSettings()
 	EndIf
 	$g_bSkipDone = (IniRead($g_sIniFile, "Stages", "Skip", "1") = "1")
 	GUICtrlSetState($idChkAutoQc, IniRead($g_sIniFile, "Stages", "AutoQc", "0") = "1" ? $GUI_CHECKED : $GUI_UNCHECKED)
+	_LoadSrtMixSettingsFromIni()
+EndFunc
+
+Func _EnsureSrtMixIniDefaults()
+	Local $aSec = IniReadSection($g_sIniFile, "SRT_Mix")
+	If @error Then
+		Local $iEncFlag = 512 ; $FO_ANSI (совместимо с WinAPI IniRead/IniWrite)
+		Local $bNeedLeadingCrLf = False
+		If FileExists($g_sIniFile) And FileGetSize($g_sIniFile) > 0 Then
+			Local $hBin = FileOpen($g_sIniFile, 16)
+			If $hBin <> -1 Then
+				Local $bBom = FileRead($hBin, 3)
+				FileClose($hBin)
+				If BinaryLen($bBom) >= 2 And BinaryMid($bBom, 1, 2) = Binary("0xFFFE") Then
+					$iEncFlag = 32 ; $FO_UTF16_LE
+				ElseIf BinaryLen($bBom) >= 3 And BinaryMid($bBom, 1, 3) = Binary("0xEFBBBF") Then
+					$iEncFlag = 128 ; $FO_UTF8
+				EndIf
+			EndIf
+			$bNeedLeadingCrLf = True
+		EndIf
+		Local $sBlock = ($bNeedLeadingCrLf ? @CRLF : "") & _
+				"[SRT_Mix]" & @CRLF & _
+				"; Уровень громкости оригинала при дакинге во время озвучки (0.05..0.95 или 5..95%; по умолчанию 0.30 = 30%)" & @CRLF & _
+				"DuckLevel=0.30" & @CRLF & _
+				"; Время удержания приглушения после окончания фразы, в секундах (0.05..3.00; по умолчанию 0.50)" & @CRLF & _
+				"DuckHoldSec=0.50" & @CRLF & _
+				"; Задержка старта русской озвучки для закадрового эффекта, в мс (0..1500; 0 = отключить, по умолчанию 250)" & @CRLF & _
+				"VoiceoverDelayMs=250" & @CRLF
+		Local $hOut = FileOpen($g_sIniFile, 1 + $iEncFlag)
+		If $hOut <> -1 Then
+			FileWrite($hOut, $sBlock)
+			FileClose($hOut)
+		EndIf
+	Else
+		If IniRead($g_sIniFile, "SRT_Mix", "DuckLevel", "__MISSING__") = "__MISSING__" Then IniWrite($g_sIniFile, "SRT_Mix", "DuckLevel", "0.30")
+		If IniRead($g_sIniFile, "SRT_Mix", "DuckHoldSec", "__MISSING__") = "__MISSING__" Then IniWrite($g_sIniFile, "SRT_Mix", "DuckHoldSec", "0.50")
+		If IniRead($g_sIniFile, "SRT_Mix", "VoiceoverDelayMs", "__MISSING__") = "__MISSING__" Then IniWrite($g_sIniFile, "SRT_Mix", "VoiceoverDelayMs", "250")
+	EndIf
+EndFunc
+
+Func _LoadSrtMixSettingsFromIni()
+	_EnsureSrtMixIniDefaults()
+	; 1. DuckLevel (0.05..0.95 или 5..95%)
+	Local $sDuck = StringStripWS(IniRead($g_sIniFile, "SRT_Mix", "DuckLevel", "0.30"), 8)
+	$sDuck = StringReplace(StringReplace($sDuck, "%", ""), ",", ".")
+	If StringRegExp($sDuck, "^[0-9]+(?:\.[0-9]+)?$") Then
+		Local $fDuck = Number($sDuck)
+		If $fDuck > 1.0 And $fDuck <= 100.0 Then $fDuck /= 100.0
+		If $fDuck < 0.05 Then $fDuck = 0.05
+		If $fDuck > 0.95 Then $fDuck = 0.95
+		$g_fSrtDuckLevel = $fDuck
+	Else
+		$g_fSrtDuckLevel = 0.30
+	EndIf
+	; 2. DuckHoldSec (0.05..3.00 сек)
+	Local $sHold = StringStripWS(IniRead($g_sIniFile, "SRT_Mix", "DuckHoldSec", "0.50"), 8)
+	$sHold = StringReplace($sHold, ",", ".")
+	If StringRegExp($sHold, "^[0-9]+(?:\.[0-9]+)?$") Then
+		Local $fHold = Number($sHold)
+		If $fHold < 0.05 Then $fHold = 0.05
+		If $fHold > 3.00 Then $fHold = 3.00
+		$g_fSrtDuckHoldSec = $fHold
+	Else
+		$g_fSrtDuckHoldSec = 0.50
+	EndIf
+	; 3. VoiceoverDelayMs (0..1500 мс)
+	Local $sDel = StringStripWS(IniRead($g_sIniFile, "SRT_Mix", "VoiceoverDelayMs", "250"), 8)
+	$sDel = StringReplace($sDel, ",", ".")
+	If StringRegExp($sDel, "^[0-9]+(?:\.[0-9]+)?$") Then
+		Local $iDel = Int(Round(Number($sDel)))
+		If $iDel < 0 Then $iDel = 0
+		If $iDel > 1500 Then $iDel = 1500
+		$g_iSrtVoiceoverDelayMs = $iDel
+	Else
+		$g_iSrtVoiceoverDelayMs = 250
+	EndIf
 EndFunc
 
 Func _SaveSettings()
@@ -1263,18 +1347,54 @@ EndFunc
 ; LLAMA.CPP: ЗАПУСК LLAMA-SERVER И ТЕГИРОВАНИЕ
 ; =========================================================
 
-Func _LlamaStart($sModelPath)
+Func _LlamaStart(ByRef $sModelPath, $iReasoningBudget = 0)
 	_LlamaStop(True)
 
-	If Not _CheckVramBeforeLaunch("llama-server") Then Return False
+	If Not _EnsureModelAvailable($sModelPath, "llm") Then
+		_Log("ОШИБКА: LLM-модель не найдена и не была загружена.")
+		Return False
+	EndIf
+	If $sModelPath <> "" And $g_sLlmModel <> $sModelPath Then
+		$g_sLlmModel = $sModelPath
+		_SaveSettings()
+	EndIf
+
+	If Not _CheckVramBeforeLaunch("llama-server", $sModelPath) Then Return False
 
 	If FileExists($g_sLlamaLogFile) And FileGetSize($g_sLlamaLogFile) > $g_iLlamaLogMaxBytes Then
 		FileDelete($g_sLlamaLogFile)
 		_Log("Лог llama_server.log превысил 2 МБ и был очищен.")
 	EndIf
 
+	; Динамический расчёт параметров запуска от (свободная VRAM - размер GGUF)
+	Local $iTotal = 0, $iUsed = 0, $iFree = 0
+	Local $iModelMB = Int(FileGetSize($sModelPath) / 1048576)
+	Local $sDynFlags = "-ngl 99 -fit on -fitt 1536 -c 8192 -ctk q8_0 -ctv q8_0"
+	Local $sProfileNote = "сбалансированный"
+
+	If _GetNvidiaVram($iTotal, $iUsed, $iFree) And $iModelMB > 0 Then
+		Local $iHeadroomMB = $iFree - $iModelMB
+		If $iHeadroomMB >= 2560 Then
+			$sDynFlags = "-ngl 99 -fit on -fitt 1024 -c 16384"
+			$sProfileNote = "свободный (запас +" & $iHeadroomMB & " MiB, ctx=16384)"
+		ElseIf $iHeadroomMB >= 512 Then
+			$sDynFlags = "-ngl 99 -fit on -fitt 1536 -c 8192 -ctk q8_0 -ctv q8_0"
+			$sProfileNote = "впритык (запас +" & $iHeadroomMB & " MiB, ctx=8192, KV=q8_0)"
+		Else
+			$sDynFlags = "-fit on -fitt 1536 -c 4096 -ctk q8_0 -ctv q8_0"
+			$sProfileNote = "выгрузка в RAM (запас " & $iHeadroomMB & " MiB, ctx=4096, KV=q8_0)"
+		EndIf
+	EndIf
+
+	; Условный --reasoning-budget только для думающих моделей (по download.ini или имени файла)
+	Local $sReasonFlag = ""
+	If _IsThinkingModel($sModelPath) Then
+		$sReasonFlag = " --reasoning-budget " & Int($iReasoningBudget)
+	EndIf
+
 	; Рабочая папка Bin\, чтобы подхватывались общие cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll
-	Local $sCmd = '"' & $g_sLlamaExe & '" -m "' & $sModelPath & '" -fit on -fitt 1536 -c 8192 -np 1 --port ' & $g_iLlamaPort & ' --reasoning-budget 0'
+	Local $sCmd = '"' & $g_sLlamaExe & '" -m "' & $sModelPath & '" ' & $sDynFlags & ' -np 1 --port ' & $g_iLlamaPort & $sReasonFlag
+	_Log("Динамический профиль LLM (" & $iModelMB & " MiB GGUF): " & $sProfileNote & ($sReasonFlag <> "" ? " | thinking budget=" & Int($iReasoningBudget) : " | non-thinking"))
 	_Log("Запуск llama-server: " & $sCmd)
 	GUICtrlSetData($idLblStatus, "Загрузка LLM-модели в llama-server...")
 
@@ -1366,11 +1486,11 @@ Func _RunCharMapOnlyPipeline()
 		Return
 	EndIf
 
-	Local $sModelPath = StringStripWS($g_sLlmModel, 3)
-	If $sModelPath = "" Or Not FileExists($sModelPath) Then
+	If Not _EnsureModelAvailable($g_sLlmModel, "llm") Then
 		_FinishPipeline("ОШИБКА: не выбрана или не найдена LLM-модель (.gguf) - укажите путь в «Настройки...».")
 		Return
 	EndIf
+	Local $sModelPath = StringStripWS($g_sLlmModel, 3)
 
 	Local $sProjDir = _PrepareAndSplitBook()
 	If @error = 2 Then
@@ -2026,11 +2146,11 @@ Func _RunTaggingPipeline()
 		Return
 	EndIf
 
-	Local $sModelPath = StringStripWS($g_sLlmModel, 3)
-	If $sModelPath = "" Or Not FileExists($sModelPath) Then
+	If Not _EnsureModelAvailable($g_sLlmModel, "llm") Then
 		_FinishPipeline("ОШИБКА: не выбрана или не найдена LLM-модель (.gguf) - укажите путь в «Настройки...».")
 		Return
 	EndIf
+	Local $sModelPath = StringStripWS($g_sLlmModel, 3)
 
 	Local $sProjDir = _PrepareAndSplitBook()
 	If @error = 2 Then
@@ -2173,7 +2293,7 @@ Func _RunTaggingPipeline()
 	EndIf
 
 	_PreventSleep(True)
-	_Log("Запрет сна системы включен. Запуск 3-проходного тегирования (v15b).")
+	_Log("Запрет сна системы включен. Запуск 3-проходного тегирования (v16).")
 
 	Local $iTotal = $aChunks[0]
 	Local $bSkipDone = $g_bSkipDone
@@ -2233,6 +2353,7 @@ Func _RunTaggingPipeline()
 					_Log("ПРЕДУПРЕЖДЕНИЕ (Проход 1, " & $aChunks[$i] & "): остались расхождения (" & $iMiss & "): " & $sMiss)
 				EndIf
 			EndIf
+			$sNorm = _YoifyRussianText($sNorm)
 			_WriteUtf8NoBom($sNormFile, $sNorm)
 		Else
 			_Log("ОШИБКА (Проход 1): пустой ответ на " & $aChunks[$i] & " - использован оригинал.")
@@ -2440,7 +2561,10 @@ Func _SplitTextToSegments($sText)
 		If StringRegExp($sL, "^[\-—–]\s+") Then
 			Local $sLead = StringRegExpReplace($sL, "^([\-—–]\s+).*$", "$1")
 			Local $sRest = StringRegExpReplace($sL, "^[\-—–]\s+", "")
+			; 1) Разрыв по тире после знака препинания (как и было)
 			Local $sMarked = StringRegExpReplace($sRest, "([,\.\!\?…])\s+([\-—–]\s+)", "$1" & Chr(1) & "$2")
+			; 2) Разрыв после ? / ! / … перед строчной русской буквой, если тире потерялось
+			$sMarked = StringRegExpReplace($sMarked, "([\!\?…])\s+(?=[а-яё])", "$1" & Chr(1))
 			Local $aParts = StringSplit($sMarked, Chr(1), 2)
 			For $p = 0 To UBound($aParts) - 1
 				Local $sPart = StringStripWS($aParts[$p], 3)
@@ -2454,7 +2578,7 @@ Func _SplitTextToSegments($sText)
 				$aOut[$iOut][0] = $i
 				$aOut[$iOut][1] = $sPref
 				$aOut[$iOut][2] = $sPart
-				$aOut[$iOut][3] = ($p > 0) ? 1 : 0
+				$aOut[$iOut][3] = $p
 				$iOut += 1
 			Next
 		Else
@@ -3150,10 +3274,53 @@ Func _LlamaChatRequest($sSysPrompt, $sUserText, $fTemp = 0.4, $iMaxTokens = 1200
 	EndIf
 
 	Local $sResp = BinaryToString($oHttp.ResponseBody, 4)
-	Local $aMatch = StringRegExp($sResp, '(?s)"content"\s*:\s*"((?:\\.|[^"\\])*)"', 1)
-	If @error Or Not IsArray($aMatch) Then Return ""
 	#forceref $oErr
-	Return _JsonUnescape($aMatch[0])
+	Return _JsonExtractContent($sResp)
+EndFunc
+
+; Безопасное извлечение поля "content" из JSON без рекурсивного PCRE (защита от Stack Overflow на длинных ответах)
+Func _JsonExtractContent($sJsonResp)
+	If $sJsonResp = "" Then Return ""
+	Local $iSearch = 1
+	Local $iLen = StringLen($sJsonResp)
+	While $iSearch <= $iLen
+		Local $iKey = StringInStr($sJsonResp, '"content"', 0, 1, $iSearch)
+		If $iKey = 0 Then Return ""
+		Local $iPos = $iKey + 9
+		While $iPos <= $iLen And StringRegExp(StringMid($sJsonResp, $iPos, 1), "[\s\r\n\t]")
+			$iPos += 1
+		WEnd
+		If $iPos > $iLen Or StringMid($sJsonResp, $iPos, 1) <> ":" Then
+			$iSearch = $iKey + 9
+			ContinueLoop
+		EndIf
+		$iPos += 1
+		While $iPos <= $iLen And StringRegExp(StringMid($sJsonResp, $iPos, 1), "[\s\r\n\t]")
+			$iPos += 1
+		WEnd
+		If $iPos > $iLen Or StringMid($sJsonResp, $iPos, 1) <> '"' Then
+			$iSearch = $iPos
+			ContinueLoop
+		EndIf
+		Local $iValStart = $iPos + 1
+		Local $iCur = $iValStart
+		While $iCur <= $iLen
+			Local $iQ = StringInStr($sJsonResp, '"', 0, 1, $iCur)
+			If $iQ = 0 Then Return ""
+			Local $iBs = 0
+			Local $iBack = $iQ - 1
+			While $iBack >= $iValStart And StringMid($sJsonResp, $iBack, 1) = "\"
+				$iBs += 1
+				$iBack -= 1
+			WEnd
+			If Mod($iBs, 2) = 0 Then
+				Return _JsonUnescape(StringMid($sJsonResp, $iValStart, $iQ - $iValStart))
+			EndIf
+			$iCur = $iQ + 1
+		WEnd
+		Return ""
+	WEnd
+	Return ""
 EndFunc
 
 
