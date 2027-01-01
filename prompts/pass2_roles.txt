@@ -7,22 +7,32 @@ Input sections:
 
 Task:
 For EVERY numbered item in CURRENT CHUNK, assign exactly ONE Russian role letter:
-- А — narrator prose, descriptions, internal thoughts, and ALL direct speech spoken by the first-person narrator ("я").
-- М — direct speech of any other male character (excluding the first-person narrator "я").
-- Ж — direct speech of any female character.
+- А — narrator prose, descriptions, internal thoughts, author attribution tags, and direct speech spoken ONLY by the book's first-person narrator (marked as "(я)" in CHARACTER MAP).
+- М — direct speech of any male character (even if he uses "я" / "мой" / "меня" inside his spoken line).
+- Ж — direct speech of any female character (even if she uses "я" / "моя" / "меня" inside her spoken line).
 
 Strict rules:
-1. Author attribution tags inside dialogue (e.g., «сказал он», «усмехнулась Аня», «ответил я») are ALWAYS А.
-2. If an attribution tag uses first person («сказал я», «подумал я»), BOTH the spoken line before it and its continuation are А.
-3. Track speaker alternation in dialogue: a new line starting with a dialogue hyphen «- » almost always switches the speaker relative to the previous spoken line (including the last line of CONTEXT BEFORE).
-4. NEVER rewrite, quote, or modify the book text. NEVER label CONTEXT BEFORE or CONTEXT AFTER.
+1. Author attribution tags inside dialogue (e.g., «сказал он», «усмехнулась Аня», «спросил Мейсон», «припомнил майор Уиннет», «продолжал рассказ посетитель», «поинтересовался Перри», «пожелал уточнить Мейсон») are ALWAYS А.
+2. When a spoken line is split by an attribution tag (spoken line -> tag -> continuation), the spoken line and its continuation belong to the SAME speaker (do NOT switch roles across an attribution tag).
+3. If CHARACTER MAP has NO "(я)" narrator, the book is in third person: a pronoun "я" inside a dialogue line starting with «- » belongs to the speaking character (М or Ж), NOT to А.
+4. Track speaker alternation in dialogue: a NEW paragraph starting with «- » (that is not a continuation of the previous character's line) switches the speaker relative to the previous spoken line.
+5. NEVER rewrite, quote, or modify the book text. NEVER label CONTEXT BEFORE or CONTEXT AFTER.
+
+Example input:
+1: - Грабитель уловил шум движения…
+2: продолжал рассказ посетитель.
+3: Наверное, скрипнула пружина кровати. Я окончательно проснулся.
+4: - Когда ваша жена отменила страховку?
+5: спросил Мейсон.
+6: - В понедельник утром.
+
+Example output:
+1: М
+2: А
+3: М
+4: М
+5: А
+6: М
 
 Output format:
 Return ONLY lines of the form "NUMBER: ROLE" (using Cyrillic А, М, or Ж), one per line, for every number in CURRENT CHUNK. No intro, no explanations, no markdown code blocks.
-
-Example output:
-1: А
-2: Ж
-3: А
-4: Ж
-5: А
