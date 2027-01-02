@@ -120,7 +120,7 @@ Func _Prev_Open()
 	GUICtrlSetFont($idPrevLblEmo, 8, 600, 0, "Segoe UI")
 
 	$idPrevCmbEmo = GUICtrlCreateCombo("", _S(422), _S(623), _S(106), _S(24), BitOR($CBS_DROPDOWN, $WS_VSCROLL))
-	GUICtrlSetData($idPrevCmbEmo, "neutral|sad|angry|excited|happy|tense|fearful|surprised|tired|whispering|shouting|laughing", "neutral")
+	GUICtrlSetData($idPrevCmbEmo, "Нейтрально|Грустно|Злость|Восторг|Радость|Смех|Напряжённо|Испуганно|Удивлённо|Устало|Шёпотом|Крик|Паника", "Нейтрально")
 	GUICtrlSetTip($idPrevCmbEmo, "Настроение/эмоция блока из omni_cache.tsv. Можно выбрать из списка или вписать своё - сохраняется кнопкой «Сохранить блок»")
 
 	; 7. Чёрная строка статуса/ошибки (зелёный текст) + кнопка открытия .srt в текстовом редакторе (y=654, h=24)
@@ -199,6 +199,73 @@ Func _Prev_ShutdownProcess()
 	_Prev_ShutdownMpv()
 	_Prev_CleanupTempFiles()
 	_Prev_TlDisposeBitmaps()
+EndFunc
+
+Func _Prev_EmoEnToRu($sEn)
+	Switch StringLower(StringStripWS($sEn, 3))
+		Case "", "neutral"
+			Return "Нейтрально"
+		Case "sad"
+			Return "Грустно"
+		Case "angry"
+			Return "Злость"
+		Case "excited"
+			Return "Восторг"
+		Case "happy"
+			Return "Радость"
+		Case "laughing"
+			Return "Смех"
+		Case "tense"
+			Return "Напряжённо"
+		Case "fearful"
+			Return "Испуганно"
+		Case "surprised"
+			Return "Удивлённо"
+		Case "tired"
+			Return "Устало"
+		Case "whispering"
+			Return "Шёпотом"
+		Case "shouting"
+			Return "Крик"
+		Case "panicked"
+			Return "Паника"
+		Case Else
+			Return StringStripWS($sEn, 3)
+	EndSwitch
+EndFunc
+
+Func _Prev_EmoRuToEn($sRu)
+	Local $sLow = StringLower(StringStripWS($sRu, 3))
+	Switch $sLow
+		Case "", "нейтрально"
+			Return "neutral"
+		Case "грустно"
+			Return "sad"
+		Case "злость"
+			Return "angry"
+		Case "восторг"
+			Return "excited"
+		Case "радость"
+			Return "happy"
+		Case "смех"
+			Return "laughing"
+		Case "напряжённо", "напряженно"
+			Return "tense"
+		Case "испуганно"
+			Return "fearful"
+		Case "удивлённо", "удивленно"
+			Return "surprised"
+		Case "устало"
+			Return "tired"
+		Case "шёпотом", "шепотом"
+			Return "whispering"
+		Case "крик"
+			Return "shouting"
+		Case "паника"
+			Return "panicked"
+		Case Else
+			Return $sLow
+	EndSwitch
 EndFunc
 
 Func _Prev_SetBusyMode($bBusy)
@@ -1414,7 +1481,7 @@ Func _Prev_PopulateListView($iRestoreBlkIdx = -1)
 	Else
 		$g_iPrevCurBlk = -1
 		GUICtrlSetData($idPrevEdText, "")
-		GUICtrlSetData($idPrevCmbEmo, "neutral")
+		GUICtrlSetData($idPrevCmbEmo, "Нейтрально")
 		GUICtrlSetData($idPrevLblInfo, "Нет блоков в .srt")
 		_Prev_TlRenderBase()
 	EndIf
