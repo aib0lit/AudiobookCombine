@@ -92,7 +92,7 @@ Func _Prev_Open()
 	GUICtrlSetStyle($idPrevPicTimeline, 0x000E) ; $SS_BITMAP без $SS_NOTIFY - клики и таскание проходят напрямую в окно
 	GUICtrlSetTip($idPrevPicTimeline, _
 			"Таймлайн блока (сверху) и увеличенная вейвформа оригинала (снизу)." & @CRLF & _
-			"ЛКМ за края зелёного блока - изменить начало/конец; за центр - сдвинуть блок." & @CRLF & _
+			"ЛКМ за края зелёного блока - изменить начало/конец; за центр - сдвинуть; по соседу - выбрать его." & @CRLF & _
 			"Колёсико мыши - масштаб; СКМ - сброс масштаба; ПКМ - сдвиг вида внутри фрагмента.")
 
 	; 5. Список блоков SRT (y=404, h=194)
@@ -329,10 +329,15 @@ Func _Prev_Tick()
 	; 5. Автоподхват внешних ручных правок .srt
 	_Prev_CheckExternalSrtChange()
 
-	; 6. Отложенная смена выбранной строки из WM_NOTIFY
+	; 6. Отложенная смена выбранной строки из WM_NOTIFY или клика по соседу на таймлайне
 	If $g_iPrevPendingSelRow >= 0 Then
 		Local $iRow = $g_iPrevPendingSelRow
 		$g_iPrevPendingSelRow = -1
+		If Not _GUICtrlListView_GetItemSelected($idPrevLV, $iRow) Then
+			_GUICtrlListView_SetItemSelected($idPrevLV, $iRow, True, True)
+			_GUICtrlListView_EnsureVisible($idPrevLV, $iRow)
+			$g_iPrevPendingSelRow = -1
+		EndIf
 		_Prev_OnSelectRow($iRow)
 	EndIf
 
@@ -798,9 +803,28 @@ Func _Prev_WM_MBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
 	Return $GUI_RUNDEFMSG
 EndFunc
 
+Func _Prev_TlFindNeighborAtX($iLX)
+	Local $iN = UBound($g_aPrevBlocks)
+	If $g_iPrevCurBlk < 0 Or $g_iPrevCurBlk >= $iN Then Return -1
+	Local $iW = _S(516)
+	Local $iMinB = ($g_iPrevCurBlk - 5 >= 0) ? ($g_iPrevCurBlk - 5) : 0
+	Local $iMaxB = ($g_iPrevCurBlk + 5 < $iN) ? ($g_iPrevCurBlk + 5) : ($iN - 1)
+	For $b = $iMinB To $iMaxB
+		If $b = $g_iPrevCurBlk Then ContinueLoop
+		Local $fBX1 = _Prev_TlMsToX($g_aPrevBlocks[$b][1])
+		Local $fBX2 = _Prev_TlMsToX($g_aPrevBlocks[$b][2])
+		If $fBX2 < 0 Or $fBX1 > $iW Then ContinueLoop
+		If $fBX1 < 0 Then $fBX1 = 0
+		If $fBX2 > $iW Then $fBX2 = $iW
+		If ($fBX2 - $fBX1) < _S(4) Then $fBX2 = $fBX1 + _S(4)
+		If $iLX >= $fBX1 And $iLX <= $fBX2 Then Return $b
+	Next
+	Return -1
+EndFunc
+
 Func _Prev_WM_LBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
 	#forceref $iMsg, $wParam
-	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_bPrevBusy Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
 	Local $iCX = BitAND($lParam, 0xFFFF)
 	Local $iCY = BitShift($lParam, 16)
 	Local $iLX = 0, $iLY = 0
@@ -810,12 +834,14 @@ Func _Prev_WM_LBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
 	Local $fX2 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][2])
 
 	Local $iMode = 0
-	If Abs($iLX - $fX1) <= _S(7) Then
-		$iMode = 1 ; левый край
-	ElseIf Abs($iLX - $fX2) <= _S(7) Then
-		$iMode = 2 ; правый край
-	ElseIf $iLX > $fX1 And $iLX < $fX2 Then
-		$iMode = 3 ; центр (перемещение)
+	If Not $g_bPrevBusy Then
+		If Abs($iLX - $fX1) <= _S(7) Then
+			$iMode = 1 ; левый край
+		ElseIf Abs($iLX - $fX2) <= _S(7) Then
+			$iMode = 2 ; правый край
+		ElseIf $iLX > $fX1 And $iLX < $fX2 Then
+			$iMode = 3 ; центр (перемещение)
+		EndIf
 	EndIf
 
 	If $iMode > 0 Then
@@ -826,6 +852,17 @@ Func _Prev_WM_LBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
 		$g_hPrevDragLvTimer   = TimerInit()
 		DllCall("user32.dll", "hwnd", "SetCapture", "hwnd", $g_hPrevGUI)
 		Return 0
+	EndIf
+
+	; Клик по соседнему блоку на таймлайне -> выделяем его (становится зелёным и центрируется)
+	Local $iHitBlk = _Prev_TlFindNeighborAtX($iLX)
+	If $iHitBlk >= 0 Then
+		For $r = 0 To UBound($g_aPrevRowMap) - 1
+			If $g_aPrevRowMap[$r] = $iHitBlk Then
+				$g_iPrevPendingSelRow = $r
+				Return 0
+			EndIf
+		Next
 	EndIf
 	Return $GUI_RUNDEFMSG
 EndFunc
@@ -968,10 +1005,12 @@ Func _Prev_WM_SETCURSOR($hWnd, $iMsg, $wParam, $lParam)
 		If _Prev_TlClientToLocal(DllStructGetData($tPt, "x"), DllStructGetData($tPt, "y"), $iLX, $iLY) Then
 			Local $fX1 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][1])
 			Local $fX2 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][2])
-			If Abs($iLX - $fX1) <= _S(7) Or Abs($iLX - $fX2) <= _S(7) Then
+			If Not $g_bPrevBusy And (Abs($iLX - $fX1) <= _S(7) Or Abs($iLX - $fX2) <= _S(7)) Then
 				$iCurId = 32644 ; IDC_SIZEWE
-			ElseIf $iLX > $fX1 And $iLX < $fX2 Then
+			ElseIf Not $g_bPrevBusy And ($iLX > $fX1 And $iLX < $fX2) Then
 				$iCurId = 32646 ; IDC_SIZEALL
+			ElseIf _Prev_TlFindNeighborAtX($iLX) >= 0 Then
+				$iCurId = 32649 ; IDC_HAND (выбор соседнего блока)
 			EndIf
 		EndIf
 	EndIf
