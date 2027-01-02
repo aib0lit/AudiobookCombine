@@ -1,5 +1,5 @@
-﻿; =========================================================
-; AudiobookCombine v16 - Библиотека стабильных модулей
+; =========================================================
+; AudiobookCombine v17 - Библиотека стабильных модулей
 ; (GDI+, парсинг FB2/TXT, озвучка Drama 3, MP3, QC Whisper)
 ; Подключается через #include "AudiobookCombine_lib.au3"
 ; =========================================================
@@ -10,16 +10,18 @@ Func _InitBgCanvas()
 	Local $hSrc = _GDIPlus_ImageLoadFromFile($g_sImgBg)
 	If @error Or $hSrc = 0 Then Return
 
-	$g_hBgBitmap960 = _GDIPlus_BitmapCreateFromScan0(960, 720)
+	Local $iBgW = _S(960)
+	Local $iBgH = _S(720)
+	$g_hBgBitmap960 = _GDIPlus_BitmapCreateFromScan0($iBgW, $iBgH)
 	Local $hGfx = _GDIPlus_ImageGetGraphicsContext($g_hBgBitmap960)
 	_GDIPlus_GraphicsSetInterpolationMode($hGfx, 7) ; HighQualityBicubic
-	_GDIPlus_GraphicsDrawImageRect($hGfx, $hSrc, 0, 0, 960, 720)
+	_GDIPlus_GraphicsDrawImageRect($hGfx, $hSrc, 0, 0, $iBgW, $iBgH)
 
 	; Аккуратная горизонтальная полоса-разделитель между книжным блоком и разделом SRT (y=336)
 	Local $hPenDark  = _GDIPlus_PenCreate(0xFFB4986C, 1)
 	Local $hPenLight = _GDIPlus_PenCreate(0xCCF7EFE0, 1)
-	_GDIPlus_GraphicsDrawLine($hGfx, 72, 336, 888, 336, $hPenDark)
-	_GDIPlus_GraphicsDrawLine($hGfx, 72, 337, 888, 337, $hPenLight)
+	_GDIPlus_GraphicsDrawLine($hGfx, _S(72), _S(336), _S(888), _S(336), $hPenDark)
+	_GDIPlus_GraphicsDrawLine($hGfx, _S(72), _S(336) + 1, _S(888), _S(336) + 1, $hPenLight)
 	_GDIPlus_PenDispose($hPenDark)
 	_GDIPlus_PenDispose($hPenLight)
 
@@ -101,7 +103,7 @@ EndFunc
 
 Func _ShowVramContinueDialog($sEngineName, $iFreeMB, $iTotalMB, $iUsedMB, $iNeedMB)
 	GUISetState(@SW_DISABLE, $hGUI)
-	Local $hDlg = GUICreate("Мало свободной видеопамяти (VRAM)", 470, 196, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	Local $hDlg = GUICreate("Мало свободной видеопамяти (VRAM)", _S(470), _S(196), -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
 	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 	GUISetBkColor($g_iClrSandBg, $hDlg)
 	GUISetFont(9, 400, 0, "Segoe UI")
@@ -109,18 +111,20 @@ Func _ShowVramContinueDialog($sEngineName, $iFreeMB, $iTotalMB, $iUsedMB, $iNeed
 	Local $sMsg = "Перед запуском " & $sEngineName & " свободно " & $iFreeMB & " MiB VRAM (из " & $iTotalMB & " MiB, занято " & $iUsedMB & " MiB)." & @CRLF & _
 			"Рекомендуется свободно: не менее " & $iNeedMB & " MiB." & @CRLF & @CRLF & _
 			"Закройте лишние программы, использующие видеокарту, либо нажмите «Всё равно продолжить» (будет включён безопасный режим с выгрузкой слоёв в RAM)."
-	Local $idLbl = GUICtrlCreateLabel($sMsg, 14, 14, 442, 118)
+	Local $idLbl = GUICtrlCreateLabel($sMsg, _S(14), _S(14), _S(442), _S(118))
 	GUICtrlSetBkColor($idLbl, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idLbl, $g_iClrSandText)
 
-	Local $idBtCont   = GUICtrlCreateButton("Всё равно продолжить", 174, 148, 174, 34)
-	Local $idBtCancel = GUICtrlCreateButton("Отмена", 356, 148, 100, 34)
+	Local $idBtCont   = GUICtrlCreateButton("Всё равно продолжить", _S(174), _S(148), _S(174), _S(34))
+	Local $idBtCancel = GUICtrlCreateButton("Отмена", _S(356), _S(148), _S(100), _S(34))
 	GUICtrlSetBkColor($idBtCont, $g_iClrSandBtn)
 	GUICtrlSetColor($idBtCont, $g_iClrSandText)
 	GUICtrlSetFont($idBtCont, 9, 700, 0, "Segoe UI")
 	GUICtrlSetBkColor($idBtCancel, $g_iClrSandBtnStop)
 	GUICtrlSetColor($idBtCancel, $g_iClrSandText)
 	GUICtrlSetFont($idBtCancel, 9, 600, 0, "Segoe UI")
+	GUICtrlSetTip($idBtCont,   "Продолжить запуск движка (при нехватке VRAM часть слоёв выгрузится в RAM)")
+	GUICtrlSetTip($idBtCancel, "Отменить запуск, чтобы освободить видеопамять")
 
 	GUISetState(@SW_SHOW, $hDlg)
 
@@ -1904,6 +1908,7 @@ Func _AssembleMp3ByChapters($sWavDir, $sMp3Dir, $sProjDir)
 
 	Local $sCurChap = ""
 	Local $sConcatText = ""
+	Local $aChapWavs[0]
 	Local $sSafeName = IniRead($sProjDir & "\project.ini", "Project", "SafeName", "book")
 	Local $iTotalWavs = $aWavs[0]
 
@@ -1913,17 +1918,29 @@ Func _AssembleMp3ByChapters($sWavDir, $sMp3Dir, $sProjDir)
 		If $sCurChap = "" Then $sCurChap = $sChap
 
 		If $sChap <> $sCurChap Then
-			_RunFfmpegConcat($sFfmpeg, $sWavDir, $sMp3Dir & "\" & $sSafeName & "_ch" & $sCurChap & ".mp3", $sConcatText)
+			Local $sOutChapMp3 = $sMp3Dir & "\" & $sSafeName & "_ch" & $sCurChap & ".mp3"
+			If $g_bMusicMixEnable Then
+				_Music_AssembleChapterWithBg($sFfmpeg, $sWavDir, $sOutChapMp3, $sConcatText, $aChapWavs, $sProjDir)
+			Else
+				_RunFfmpegConcat($sFfmpeg, $sWavDir, $sOutChapMp3, $sConcatText)
+			EndIf
 			$sCurChap = $sChap
 			$sConcatText = ""
+			Dim $aChapWavs[0]
 			GUICtrlSetData($idProgress, Round(($i / $iTotalWavs) * 100))
 		EndIf
 
 		$sConcatText &= "file '" & StringReplace($sWavDir & "\" & $aWavs[$i], "\", "/") & "'" & @CRLF
+		_ArrayAdd($aChapWavs, $aWavs[$i])
 	Next
 
 	If $sConcatText <> "" And Not $g_bStopRequested Then
-		_RunFfmpegConcat($sFfmpeg, $sWavDir, $sMp3Dir & "\" & $sSafeName & "_ch" & $sCurChap & ".mp3", $sConcatText)
+		Local $sOutChapLast = $sMp3Dir & "\" & $sSafeName & "_ch" & $sCurChap & ".mp3"
+		If $g_bMusicMixEnable Then
+			_Music_AssembleChapterWithBg($sFfmpeg, $sWavDir, $sOutChapLast, $sConcatText, $aChapWavs, $sProjDir)
+		Else
+			_RunFfmpegConcat($sFfmpeg, $sWavDir, $sOutChapLast, $sConcatText)
+		EndIf
 	EndIf
 EndFunc
 
@@ -2555,52 +2572,52 @@ Func _OpenQcReportDialog()
 	Local $sWavDir = $sProjDir & "\wav"
 
 	GUISetState(@SW_DISABLE, $hGUI)
-	Local $hDlg = GUICreate("Разбор отчета QC - " & StringRegExpReplace($sProjDir, "^.*\\", ""), 860, 540, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	Local $hDlg = GUICreate("Разбор отчета QC - " & StringRegExpReplace($sProjDir, "^.*\\", ""), _S(860), _S(540), -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
 	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 	GUISetBkColor($g_iClrSandBg, $hDlg)
 	GUISetFont(9, 400, 0, "Segoe UI")
 
-	Local $idChkOnlySusp = GUICtrlCreateCheckbox("Только подозрительные (score 50+)", 12, 10, 240, 20)
+	Local $idChkOnlySusp = GUICtrlCreateCheckbox("Только подозрительные (score 50+)", _S(12), _S(10), _S(240), _S(20))
 	GUICtrlSetBkColor($idChkOnlySusp, $g_iClrSandBg)
 	GUICtrlSetColor($idChkOnlySusp, $g_iClrSandText)
 	GUICtrlSetState($idChkOnlySusp, $GUI_CHECKED)
-	Local $idLblQcSum = GUICtrlCreateLabel("Всего: " & UBound($aRows) & "  |  BAD (80+): " & $iBadAll & "  |  REVIEW (50+): " & $iRevAll & "  |  OK: " & $iOkAll, 268, 12, 580, 18)
+	Local $idLblQcSum = GUICtrlCreateLabel("Всего: " & UBound($aRows) & "  |  BAD (80+): " & $iBadAll & "  |  REVIEW (50+): " & $iRevAll & "  |  OK: " & $iOkAll, _S(268), _S(12), _S(580), _S(18))
 	GUICtrlSetBkColor($idLblQcSum, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idLblQcSum, $g_iClrSandText)
 	GUICtrlSetFont($idLblQcSum, 9, 600, 0, "Segoe UI")
 
-	Local $idLV = GUICtrlCreateListView("Файл|Балл|Статус|Причины|Эталон / Whisper", 12, 36, 836, 256, _
+	Local $idLV = GUICtrlCreateListView("Файл|Балл|Статус|Причины|Эталон / Whisper", _S(12), _S(36), _S(836), _S(256), _
 			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS))
 	GUICtrlSetBkColor($idLV, $g_iClrSandInput)
 	GUICtrlSetColor($idLV, $g_iClrSandText)
 	_GUICtrlListView_SetExtendedListViewStyle($idLV, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES))
-	_GUICtrlListView_SetColumnWidth($idLV, 0, 95)
-	_GUICtrlListView_SetColumnWidth($idLV, 1, 48)
-	_GUICtrlListView_SetColumnWidth($idLV, 2, 72)
-	_GUICtrlListView_SetColumnWidth($idLV, 3, 165)
-	_GUICtrlListView_SetColumnWidth($idLV, 4, 434)
+	_GUICtrlListView_SetColumnWidth($idLV, 0, _S(95))
+	_GUICtrlListView_SetColumnWidth($idLV, 1, _S(48))
+	_GUICtrlListView_SetColumnWidth($idLV, 2, _S(72))
+	_GUICtrlListView_SetColumnWidth($idLV, 3, _S(165))
+	_GUICtrlListView_SetColumnWidth($idLV, 4, _S(434))
 
-	Local $idLblRef = GUICtrlCreateLabel("Эталон (очищенный):", 12, 300, 412, 18)
+	Local $idLblRef = GUICtrlCreateLabel("Эталон (очищенный):", _S(12), _S(300), _S(412), _S(18))
 	GUICtrlSetBkColor($idLblRef, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idLblRef, $g_iClrSandText)
-	Local $idEditRef = GUICtrlCreateEdit("", 12, 320, 412, 164, BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
+	Local $idEditRef = GUICtrlCreateEdit("", _S(12), _S(320), _S(412), _S(164), BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
 	GUICtrlSetBkColor($idEditRef, $g_iClrSandInput)
 	GUICtrlSetColor($idEditRef, $g_iClrSandText)
 	GUICtrlSetFont($idEditRef, 9, 400, 0, "Segoe UI")
 
-	Local $idLblAsr = GUICtrlCreateLabel("Распознано Whisper:", 436, 300, 412, 18)
+	Local $idLblAsr = GUICtrlCreateLabel("Распознано Whisper:", _S(436), _S(300), _S(412), _S(18))
 	GUICtrlSetBkColor($idLblAsr, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idLblAsr, $g_iClrSandText)
-	Local $idEditAsr = GUICtrlCreateEdit("", 436, 320, 412, 164, BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
+	Local $idEditAsr = GUICtrlCreateEdit("", _S(436), _S(320), _S(412), _S(164), BitOR($ES_READONLY, $WS_VSCROLL, $ES_MULTILINE))
 	GUICtrlSetBkColor($idEditAsr, $g_iClrSandInput)
 	GUICtrlSetColor($idEditAsr, $g_iClrSandText)
 	GUICtrlSetFont($idEditAsr, 9, 400, 0, "Segoe UI")
 
-	Local $idBtnPlay    = GUICtrlCreateButton("Прослушать", 12, 496, 120, 32)
-	Local $idBtnDelOne  = GUICtrlCreateButton("Удалить WAV", 140, 496, 120, 32)
-	Local $idBtnDelBad  = GUICtrlCreateButton("Удалить все BAD (80+)", 268, 496, 170, 32)
-	Local $idBtnOpenCsv = GUICtrlCreateButton("Открыть CSV", 446, 496, 110, 32)
-	Local $idBtnClose   = GUICtrlCreateButton("Закрыть", 752, 496, 96, 32)
+	Local $idBtnPlay    = GUICtrlCreateButton("Прослушать", _S(12), _S(496), _S(120), _S(32))
+	Local $idBtnDelOne  = GUICtrlCreateButton("Удалить WAV", _S(140), _S(496), _S(120), _S(32))
+	Local $idBtnDelBad  = GUICtrlCreateButton("Удалить все BAD (80+)", _S(268), _S(496), _S(170), _S(32))
+	Local $idBtnOpenCsv = GUICtrlCreateButton("Открыть CSV", _S(446), _S(496), _S(110), _S(32))
+	Local $idBtnClose   = GUICtrlCreateButton("Закрыть", _S(752), _S(496), _S(96), _S(32))
 	Local $aQcBtns[5] = [$idBtnPlay, $idBtnDelOne, $idBtnDelBad, $idBtnOpenCsv, $idBtnClose]
 	For $b = 0 To 4
 		GUICtrlSetBkColor($aQcBtns[$b], $g_iClrSandBtn)
@@ -2609,6 +2626,15 @@ Func _OpenQcReportDialog()
 	Next
 	GUICtrlSetBkColor($idBtnDelBad, $g_iClrSandBtnStop)
 	GUICtrlSetFont($idBtnPlay, 9, 700, 0, "Segoe UI")
+	GUICtrlSetTip($idChkOnlySusp, "Показывать только подозрительные файлы с баллом выше порога QC")
+	GUICtrlSetTip($idLV,          "Список проверенных WAV-кусков с баллами и причинами брака")
+	GUICtrlSetTip($idEditRef,     "Исходный эталонный текст выбранного куска")
+	GUICtrlSetTip($idEditAsr,     "Текст, распознанный Whisper из сгенерированного WAV")
+	GUICtrlSetTip($idBtnPlay,     "Прослушать выбранный WAV-файл для ручной проверки")
+	GUICtrlSetTip($idBtnDelOne,   "Удалить выбранный бракованный WAV (при следующей озвучке перегенерируется)")
+	GUICtrlSetTip($idBtnDelBad,   "Массово удалить все WAV-файлы со статусом BAD (80+)")
+	GUICtrlSetTip($idBtnOpenCsv,  "Открыть полный отчёт qc_report.csv во внешней программе")
+	GUICtrlSetTip($idBtnClose,    "Закрыть окно разбора отчёта QC")
 
 	Local $aMapIdx[0]
 	_QcFillReportList($idLV, $aRows, $sWavDir, True, $aMapIdx)

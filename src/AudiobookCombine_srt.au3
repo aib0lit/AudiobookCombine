@@ -1,5 +1,5 @@
-﻿; =========================================================
-; AudiobookCombine v16 - Модуль субтитров (.srt), ASR, фильтрации, озвучки и сведения
+; =========================================================
+; AudiobookCombine v17 - Модуль субтитров (.srt), ASR, фильтрации, озвучки и сведения
 ; - Автономное создание .srt через CrispASR + Silero VAD (без -falign / -am)
 ; - Пост-чек таймингов, зацикливаний и контроль trans_<lang>.tsv
 ; - Анализ пола и эмоций через Qwen2.5-Omni + mmproj (безъякорный промпт)
@@ -496,26 +496,29 @@ Func _SrtSelectAsrLangDialog($sDefaultLang = "en")
 	If $sDefaultLang = "" Then $sDefaultLang = $g_sSrtDefaultAsrLang
 
 	GUISetState(@SW_DISABLE, $hGUI)
-	Local $hDlg = GUICreate("Язык оригинала для ASR (CrispASR)", 340, 134, -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
+	Local $hDlg = GUICreate("Язык оригинала для ASR (CrispASR)", _S(340), _S(134), -1, -1, BitOR($WS_CAPTION, $WS_SYSMENU), -1, $hGUI)
 	If FileExists($g_sIcoApp) Then GUISetIcon($g_sIcoApp)
 	GUISetBkColor($g_iClrSandBg, $hDlg)
 	GUISetFont(9, 400, 0, "Segoe UI")
 
-	Local $idLbl = GUICtrlCreateLabel("Выберите язык аудиодорожки оригинала:", 14, 14, 312, 18)
+	Local $idLbl = GUICtrlCreateLabel("Выберите язык аудиодорожки оригинала:", _S(14), _S(14), _S(312), _S(18))
 	GUICtrlSetBkColor($idLbl, $GUI_BKCOLOR_TRANSPARENT)
 	GUICtrlSetColor($idLbl, $g_iClrSandText)
 
-	Local $idCmb = GUICtrlCreateCombo("", 14, 38, 312, 24, BitOR($CBS_DROPDOWN, $WS_VSCROLL))
+	Local $idCmb = GUICtrlCreateCombo("", _S(14), _S(38), _S(312), _S(24), BitOR($CBS_DROPDOWN, $WS_VSCROLL))
 	GUICtrlSetData($idCmb, "en|ko|ja|zh|ru|de|fr|es|auto", $sDefaultLang)
 
-	Local $idBtOk     = GUICtrlCreateButton("Создать SRT", 118, 84, 104, 30)
-	Local $idBtCancel = GUICtrlCreateButton("Отмена", 228, 84, 98, 30)
+	Local $idBtOk     = GUICtrlCreateButton("Создать SRT", _S(118), _S(84), _S(104), _S(30))
+	Local $idBtCancel = GUICtrlCreateButton("Отмена", _S(228), _S(84), _S(98), _S(30))
 	GUICtrlSetBkColor($idBtOk, $g_iClrSandBtn)
 	GUICtrlSetColor($idBtOk, $g_iClrSandText)
 	GUICtrlSetFont($idBtOk, 9, 700, 0, "Segoe UI")
 	GUICtrlSetBkColor($idBtCancel, $g_iClrSandBtn)
 	GUICtrlSetColor($idBtCancel, $g_iClrSandText)
 	GUICtrlSetFont($idBtCancel, 9, 600, 0, "Segoe UI")
+	GUICtrlSetTip($idCmb,      "Выберите язык речи в оригинальном видео (auto - автоопределение)")
+	GUICtrlSetTip($idBtOk,     "Запустить распознавание речи через CrispASR + Silero VAD")
+	GUICtrlSetTip($idBtCancel, "Отменить создание субтитров")
 
 	GUISetState(@SW_SHOW, $hDlg)
 
@@ -524,6 +527,7 @@ Func _SrtSelectAsrLangDialog($sDefaultLang = "en")
 		Local $aMAsrD = GUIGetMsg(1)
 		If $aMAsrD[0] = 0 Then
 			_Prev_Tick()
+		_Music_Tick()
 			ContinueLoop
 		EndIf
 		If $aMAsrD[1] <> $hDlg Then ContinueLoop
@@ -797,6 +801,7 @@ Func _SrtRunCreateAsr()
 	While ProcessExists($g_iRunningPid)
 		Local $aMAsr = GUIGetMsg(1)
 		_Prev_Tick()
+		_Music_Tick()
 		If $g_hPrevGUI <> 0 And $aMAsr[1] = $g_hPrevGUI Then
 			_Prev_HandleMsg($aMAsr[0])
 		ElseIf $aMAsr[1] = $hGUI Then
@@ -1368,6 +1373,7 @@ Func _SrtLlmTranslateBatchRequest($sSysPrompt, $sUserText, $fTemp = 0.2, $iMaxTo
 	While Not $oHttp.WaitForResponse(0.1)
 		Local $aMTr = GUIGetMsg(1)
 		_Prev_Tick()
+		_Music_Tick()
 		If $g_hPrevGUI <> 0 And $aMTr[1] = $g_hPrevGUI Then
 			_Prev_HandleMsg($aMTr[0])
 		ElseIf $aMTr[1] = $hGUI Then
@@ -1491,7 +1497,7 @@ Func _SrtRunTranslate()
 
 	Local $sProjDir = _SrtGetProjDir($sSrtPath, $sVidPath)
 	_SrtSaveProjectMeta($sProjDir, $sSrtPath, "", $sVidPath, $sLangUi, "", "")
-	_Log("[SRT] Старт перевода v16 (" & $iN & " блоков) -> " & $sLangUi & " (" & $sLangSuffix & ")")
+	_Log("[SRT] Старт перевода v17 (" & $iN & " блоков) -> " & $sLangUi & " (" & $sLangSuffix & ")")
 
 	Local $aMeta[1][4]
 	If Not _SrtEnsureOmniAnalysis($aBlocks, $sVidPath, $sProjDir, $aMeta) Then
@@ -2497,7 +2503,7 @@ Func _SrtPreflightSyncCheck(ByRef $aBlocks, $sSrtPath, $sWavDir, $sProjDir, $sLa
 	Local $iRemUntr = UBound($aUntrans)
 	If $fSerPct > 20.0 Or $iCascades >= 3 Or $iRemUntr > 0 Then
 		Local $sRep = $sProjDir & "\preflight_report.txt"
-		Local $sHdr = "=== PRE-FLIGHT ОТЧЁТ СИНХРОНИЗАЦИИ SRT (v16) ===" & @CRLF & @CRLF & _
+		Local $sHdr = "=== PRE-FLIGHT ОТЧЁТ СИНХРОНИЗАЦИИ SRT (v17) ===" & @CRLF & @CRLF & _
 				"ИНСТРУКЦИЯ - ЧТО ДЕЛАТЬ:" & @CRLF & _
 				"Авто-лечение уже попыталось сжать длинные фразы и доперевести хвосты (копия до правок: *_raw.srt)." & @CRLF & _
 				"Ниже остались только те блоки, которые реально мешают синхронизации. У вас 2 простых варианта:" & @CRLF & _
@@ -2829,6 +2835,7 @@ Func _SrtRunDubbing()
 		While ProcessExists($g_iRunningPid)
 			Local $aMDub = GUIGetMsg(1)
 			_Prev_Tick()
+		_Music_Tick()
 			If $g_hPrevGUI <> 0 And $aMDub[1] = $g_hPrevGUI Then
 				_Prev_HandleMsg($aMDub[0])
 			ElseIf $aMDub[1] = $hGUI Then
@@ -3127,6 +3134,7 @@ Func _SrtRunFfmpegWithStop($sCmd, $sStatusMsg)
 	While ProcessExists($g_iRunningPid)
 		Local $aMFf = GUIGetMsg(1)
 		_Prev_Tick()
+		_Music_Tick()
 		If $g_hPrevGUI <> 0 And $aMFf[1] = $g_hPrevGUI Then
 			_Prev_HandleMsg($aMFf[0])
 		ElseIf $aMFf[1] = $hGUI Then
@@ -3322,7 +3330,7 @@ Func _SrtRunMixAndRemux()
 		If $sSubCodec <> "" Then
 			If _SrtBuildCleanSubFile($sEmbedSrt, $sTmpSubSrt) Then $bEmbedSubs = True
 		Else
-			_Log("[SRT-Mix] Контейнер " & $sExtLow & " не поддерживает мягкие субтитры SRT — вшиваем только аудиодорожку.")
+			_Log("[SRT-Mix] Контейнер " & $sExtLow & " не поддерживает мягкие субтитры SRT - вшиваем только аудиодорожку.")
 		EndIf
 	EndIf
 

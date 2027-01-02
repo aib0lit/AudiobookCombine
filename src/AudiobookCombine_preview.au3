@@ -1,13 +1,13 @@
 ; =========================================================
-; AudiobookCombine v16 - Немодальная прилипающая панель предпросмотра SRT (540x720)
+; AudiobookCombine v17 - Немодальная прилипающая панель предпросмотра SRT (540x720)
+; - Взаимоисключающая с панелью музыки (при открытии закрывает панель музыки)
 ; - Встроенный видеоплеер Bin\mpv.exe (--wid, --hwdec=no = 0 МБ VRAM, JSON IPC)
-; - Авто-фоллбэк на стоп-кадр ffmpeg + GDI+, если Bin\mpv.exe не найден
-; - Прослушка несклеенных wav\srt_XXXX.wav: Микс (0.5с до + сдвиг + WAV + 1.0с после, без loudnorm, duration=longest)
-; - Параметры [SRT_Mix] читаются автоматически из settings.ini на каждую прослушку (без полей ввода)
-; - Мгновенное перечитывание статуса WAV при клике/даблклике и автообновление после озвучки
-; - Смена пола с подтверждением и удалением WAV, безопасная очистка текста, удаление WAV без блокировки
-; - Чёрная строка статуса/ошибки (зелёный текст) + квадратная кнопка открытия sync_stop_report.txt
-; Подключается через #include "AudiobookCombine_preview.au3" (глобалы объявлены в AudiobookCombine.au3)
+; - Плоская GDI+ полоса таймлайна (левый/правый соседи + зелёный текущий блок) + осциллограмма оригинала
+; - Перетаскивание краёв/центра блока ЛКМ, сдвиг вида ПКМ, зум колёсиком мыши, автоцентрирование (>=25%)
+; - Бегущая вертикальная линия воспроизведения (плейхед)
+; - Обновление строки в списке 4 раза/сек во время перетаскивания + автоподхват внешних правок .srt
+; - Квадратная кнопка открывает .srt в системном редакторе .txt (Notepad++, EditPlus, Блокнот и т.д.)
+; Подключается через #include "AudiobookCombine_preview.au3"
 ; =========================================================
 #include-once
 
@@ -24,6 +24,8 @@ Func _Prev_Toggle()
 EndFunc
 
 Func _Prev_Open()
+	If $g_hMusicGUI <> 0 Then _Music_Close()
+
 	If $g_hPrevGUI <> 0 Then
 		_Prev_SyncDockPos()
 		_Prev_ReloadProject()
@@ -39,8 +41,8 @@ Func _Prev_Open()
 
 	_LoadSrtMixSettingsFromIni()
 
-	Local $iSideW = 540
-	Local $iSideH = 720
+	Local $iSideW = _S(540)
+	Local $iSideH = _S(720)
 	Local $iInitX = 0, $iInitY = 0
 	_Prev_CalcDockXY($iSideW, $iInitX, $iInitY)
 
@@ -51,15 +53,17 @@ Func _Prev_Open()
 	GUISetFont(9, 400, 0, "Segoe UI", $g_hPrevGUI)
 
 	; 1. Область видео (516x260)
-	$idPrevVidHost = GUICtrlCreateLabel("", 12, 10, 516, 260, $SS_BLACKRECT)
-	$idPrevPicFallback = GUICtrlCreatePic("", 12, 10, 516, 260)
+	$idPrevVidHost = GUICtrlCreateLabel("", _S(12), _S(10), _S(516), _S(260), $SS_BLACKRECT)
+	GUICtrlSetTip($idPrevVidHost, "Область предпросмотра видео (Bin\mpv.exe, без нагрузки на VRAM)")
+	$idPrevPicFallback = GUICtrlCreatePic("", _S(12), _S(10), _S(516), _S(260))
+	GUICtrlSetTip($idPrevPicFallback, "Стоп-кадр видео (режим без mpv.exe)")
 	GUICtrlSetState($idPrevPicFallback, $GUI_HIDE)
 
 	; 2. Панель прослушки (все кнопки h=24, y=278)
-	$idPrevBtnMix  = GUICtrlCreateButton(ChrW(0x25B6) & " Микс",  12, 278,  82, 24)
-	$idPrevBtnOrig = GUICtrlCreateButton("Оригинал",               98, 278,  78, 24)
-	$idPrevBtnWav  = GUICtrlCreateButton("WAV",                   180, 278,  52, 24)
-	$idPrevBtnStop = GUICtrlCreateButton(ChrW(0x25A0) & " Стоп",  236, 278,  64, 24)
+	$idPrevBtnMix  = GUICtrlCreateButton(ChrW(0x25B6) & " Микс",  _S(12),  _S(278), _S(82), _S(24))
+	$idPrevBtnOrig = GUICtrlCreateButton("Оригинал",               _S(98),  _S(278), _S(78), _S(24))
+	$idPrevBtnWav  = GUICtrlCreateButton("WAV",                   _S(180), _S(278), _S(52), _S(24))
+	$idPrevBtnStop = GUICtrlCreateButton(ChrW(0x25A0) & " Стоп",  _S(236), _S(278), _S(64), _S(24))
 	_Prev_StyleBtn($idPrevBtnMix,  True)
 	_Prev_StyleBtn($idPrevBtnOrig, False)
 	_Prev_StyleBtn($idPrevBtnWav,  False)
@@ -69,80 +73,92 @@ Func _Prev_Open()
 	GUICtrlSetTip($idPrevBtnWav,  "Прослушать чистый wav\srt_XXXX.wav (из временной копии, без блокировки файла)")
 	GUICtrlSetTip($idPrevBtnStop, "Остановить прослушку и поставить видео на паузу")
 
-	; Сплошной песочный фон — одна строка вровень с кнопками 24px (без обрезки и «зигзагов»)
-	$idPrevLblInfo = GUICtrlCreateLabel("Выберите блок в списке", 308, 281, 220, 18)
+	$idPrevLblInfo = GUICtrlCreateLabel("Выберите блок в списке", _S(308), _S(281), _S(220), _S(18))
 	GUICtrlSetBkColor($idPrevLblInfo, $g_iClrSandBg)
 	GUICtrlSetColor($idPrevLblInfo, $g_iClrSandSubText)
 	GUICtrlSetFont($idPrevLblInfo, 8.5, 600, 0, "Segoe UI")
+	GUICtrlSetTip($idPrevLblInfo, "Номер текущего блока и сравнение длительности WAV с доступным окном")
 
 	; 3. Мелкая информационная строка параметров [SRT_Mix] из settings.ini (y=308)
-	$idPrevLblIniInfo = GUICtrlCreateLabel("", 12, 308, 516, 16)
+	$idPrevLblIniInfo = GUICtrlCreateLabel("", _S(12), _S(308), _S(516), _S(16))
 	GUICtrlSetBkColor($idPrevLblIniInfo, $g_iClrSandBg)
 	GUICtrlSetColor($idPrevLblIniInfo, $g_iClrSandSubText)
 	GUICtrlSetFont($idPrevLblIniInfo, 8, 400, 0, "Segoe UI")
+	GUICtrlSetTip($idPrevLblIniInfo, "Текущие параметры дакинга из settings.ini (секция [SRT_Mix], перечитываются при каждой прослушке)")
 	_Prev_UpdateIniInfoLabel()
 
-	; 4. Фильтр и быстрый переход по номеру (y=330)
-	$idPrevCmbFilter = GUICtrlCreateCombo("", 12, 330, 198, 24, BitOR($CBS_DROPDOWNLIST, $WS_VSCROLL))
-	GUICtrlSetData($idPrevCmbFilter, "Все блоки|Проблемные (перехлёст)|С готовым WAV|Без WAV|Пустые", "Все блоки")
+	; 4. Полоса таймлайна + увеличенная осциллограмма оригинала (y=330, w=516, h=68)
+	$idPrevPicTimeline = GUICtrlCreatePic("", _S(12), _S(330), _S(516), _S(68))
+	GUICtrlSetStyle($idPrevPicTimeline, 0x000E) ; $SS_BITMAP без $SS_NOTIFY - клики и таскание проходят напрямую в окно
+	GUICtrlSetTip($idPrevPicTimeline, _
+			"Таймлайн блока (сверху) и увеличенная вейвформа оригинала (снизу)." & @CRLF & _
+			"ЛКМ за края зелёного блока - изменить начало/конец; за центр - сдвинуть блок." & @CRLF & _
+			"Колёсико мыши - масштаб; СКМ - сброс масштаба; ПКМ - сдвиг вида внутри фрагмента.")
 
-	Local $idLJ = GUICtrlCreateLabel("Блок #:", 218, 333, 48, 18)
-	GUICtrlSetBkColor($idLJ, $g_iClrSandBg)
-	GUICtrlSetColor($idLJ, $g_iClrSandText)
-	$idPrevInJump  = GUICtrlCreateInput("", 268, 331, 56, 22)
-	GUICtrlSetBkColor($idPrevInJump, $g_iClrSandInput)
-	$idPrevBtnJump = GUICtrlCreateButton("Перейти", 328, 330, 76, 24)
-	_Prev_StyleBtn($idPrevBtnJump, False)
-
-	$idPrevLblCount = GUICtrlCreateLabel("0 / 0", 410, 333, 118, 18, $SS_RIGHT)
-	GUICtrlSetBkColor($idPrevLblCount, $g_iClrSandBg)
-	GUICtrlSetColor($idPrevLblCount, $g_iClrSandSubText)
-	GUICtrlSetFont($idPrevLblCount, 8.5, 600, 0, "Segoe UI")
-
-	; 5. Список блоков SRT (y=360, h=238, без горизонтального скролла)
-	$idPrevLV = GUICtrlCreateListView("#|Время|Пол|Статус|Текст", 12, 360, 516, 238, _
+	; 5. Список блоков SRT (y=404, h=194)
+	$idPrevLV = GUICtrlCreateListView("#|Время|Пол|Статус|Текст", _S(12), _S(404), _S(516), _S(194), _
 			BitOR($LVS_REPORT, $LVS_SINGLESEL, $LVS_SHOWSELALWAYS))
 	$g_hPrevLV = GUICtrlGetHandle($idPrevLV)
 	_GUICtrlListView_SetExtendedListViewStyle($idPrevLV, BitOR($LVS_EX_FULLROWSELECT, $LVS_EX_GRIDLINES, $LVS_EX_DOUBLEBUFFER))
-	_GUICtrlListView_SetColumnWidth($idPrevLV, 0, 42)
-	_GUICtrlListView_SetColumnWidth($idPrevLV, 1, 72)
-	_GUICtrlListView_SetColumnWidth($idPrevLV, 2, 46)
-	_GUICtrlListView_SetColumnWidth($idPrevLV, 3, 78)
-	_GUICtrlListView_SetColumnWidth($idPrevLV, 4, 250)
+	_GUICtrlListView_SetColumnWidth($idPrevLV, 0, _S(42))
+	_GUICtrlListView_SetColumnWidth($idPrevLV, 1, _S(72))
+	_GUICtrlListView_SetColumnWidth($idPrevLV, 2, _S(46))
+	_GUICtrlListView_SetColumnWidth($idPrevLV, 3, _S(78))
+	_GUICtrlListView_SetColumnWidth($idPrevLV, 4, _S(250))
+	GUICtrlSetTip($idPrevLV, "Список блоков SRT. Клик - выбрать и показать кадр, двойной клик - прослушать микс/оригинал")
 
-	; 6. Редактор текста выбранного блока (2 строки + вертикальная прокрутка, y=606, h=42)
-	$idPrevEdText = GUICtrlCreateEdit("", 12, 606, 516, 42, BitOR($ES_MULTILINE, $ES_AUTOVSCROLL, $WS_VSCROLL))
+	; 6. Редактор текста выбранного блока (уже на 20%) + поле настроения справа всклей (y=606, h=42)
+	$idPrevEdText = GUICtrlCreateEdit("", _S(12), _S(606), _S(406), _S(42), BitOR($ES_MULTILINE, $ES_AUTOVSCROLL, $WS_VSCROLL))
 	GUICtrlSetBkColor($idPrevEdText, $g_iClrSandInput)
 	GUICtrlSetColor($idPrevEdText, $g_iClrSandText)
 	GUICtrlSetFont($idPrevEdText, 9, 400, 0, "Segoe UI")
+	GUICtrlSetTip($idPrevEdText, "Текст выбранного блока субтитров. После правки нажмите «Сохранить блок»")
 
-	; 7. Чёрная строка статуса/ошибки синхронизации (зелёный текст) + квадратная кнопка отчёта (y=654, h=24)
-	$idPrevEdErr = GUICtrlCreateInput("Синхронизация: ошибок нет", 12, 654, 488, 24, BitOR($ES_READONLY, $ES_AUTOHSCROLL))
+	Local $idPrevLblEmo = GUICtrlCreateLabel("Настроение:", _S(422), _S(606), _S(106), _S(16))
+	GUICtrlSetBkColor($idPrevLblEmo, $g_iClrSandBg)
+	GUICtrlSetColor($idPrevLblEmo, $g_iClrSandSubText)
+	GUICtrlSetFont($idPrevLblEmo, 8, 600, 0, "Segoe UI")
+
+	$idPrevCmbEmo = GUICtrlCreateCombo("", _S(422), _S(623), _S(106), _S(24), BitOR($CBS_DROPDOWN, $WS_VSCROLL))
+	GUICtrlSetData($idPrevCmbEmo, "neutral|sad|angry|excited|happy|tense|fearful|surprised|tired|whispering|shouting|laughing", "neutral")
+	GUICtrlSetTip($idPrevCmbEmo, "Настроение/эмоция блока из omni_cache.tsv. Можно выбрать из списка или вписать своё - сохраняется кнопкой «Сохранить блок»")
+
+	; 7. Чёрная строка статуса/ошибки (зелёный текст) + кнопка открытия .srt в текстовом редакторе (y=654, h=24)
+	$idPrevEdErr = GUICtrlCreateInput("Синхронизация: ошибок нет", _S(12), _S(654), _S(488), _S(24), BitOR($ES_READONLY, $ES_AUTOHSCROLL))
 	GUICtrlSetBkColor($idPrevEdErr, 0x141414)
 	GUICtrlSetColor($idPrevEdErr, 0x52FF70)
 	GUICtrlSetFont($idPrevEdErr, 8.5, 600, 0, "Consolas")
+	GUICtrlSetTip($idPrevEdErr, "Статус синхронизации и уведомления об ошибках наложения реплик")
 
-	$idPrevBtnErrRep = GUICtrlCreateButton(ChrW(0x2261), 504, 654, 24, 24)
+	$idPrevBtnErrRep = GUICtrlCreateButton(ChrW(0x2261), _S(504), _S(654), _S(24), _S(24))
 	_Prev_StyleBtn($idPrevBtnErrRep, True)
-	GUICtrlSetTip($idPrevBtnErrRep, "Открыть отчёт синхронизации (sync_stop_report.txt)")
+	GUICtrlSetTip($idPrevBtnErrRep, "Открыть текущий файл .srt в системном редакторе текста (Notepad++, EditPlus, Блокнот и т.д.)")
 
 	; 8. Нижний ряд действий (все кнопки h=24, y=686)
-	$idPrevBtnSaveTxt  = GUICtrlCreateButton("Сохранить текст", 12,  686, 126, 24)
-	$idPrevBtnGender   = GUICtrlCreateButton("Сменить пол (M)", 144, 686, 130, 24)
-	$idPrevBtnClearTxt = GUICtrlCreateButton("Очистить текст",  280, 686, 120, 24)
-	$idPrevBtnDelWav   = GUICtrlCreateButton("Удалить WAV",     406, 686, 122, 24)
+	$idPrevBtnSaveTxt  = GUICtrlCreateButton("Сохранить блок",  _S(12),  _S(686), _S(126), _S(24))
+	$idPrevBtnGender   = GUICtrlCreateButton("Сменить пол (M)", _S(144), _S(686), _S(130), _S(24))
+	$idPrevBtnClearTxt = GUICtrlCreateButton("Очистить текст",  _S(280), _S(686), _S(120), _S(24))
+	$idPrevBtnDelWav   = GUICtrlCreateButton("Удалить WAV",     _S(406), _S(686), _S(122), _S(24))
 	_Prev_StyleBtn($idPrevBtnSaveTxt,  True)
 	_Prev_StyleBtn($idPrevBtnGender,   False)
 	_Prev_StyleBtn($idPrevBtnClearTxt, False)
 	_Prev_StyleBtn($idPrevBtnDelWav,   True, True)
-	GUICtrlSetTip($idPrevBtnSaveTxt,  "Сохранить отредактированный текст блока в .srt")
-	GUICtrlSetTip($idPrevBtnGender,   "Сменить пол говорящего M/F в omni_cache.tsv (если WAV уже есть — предложит удалить его для переозвучки)")
+	GUICtrlSetTip($idPrevBtnSaveTxt,  "Сохранить текст блока в .srt, настроение в omni_cache.tsv и удалить старый WAV")
+	GUICtrlSetTip($idPrevBtnGender,   "Сменить пол говорящего M/F в omni_cache.tsv (если WAV уже есть - предложит удалить его для переозвучки)")
 	GUICtrlSetTip($idPrevBtnClearTxt, "Удалить ТОЛЬКО текст блока в .srt (номер и тайминг останутся) и удалить его WAV")
 	GUICtrlSetTip($idPrevBtnDelWav,   "Остановить прослушку и сразу удалить wav\srt_XXXX.wav (для переозвучки)")
 
+	_Dock_EnsureHooksRegistered()
 	If Not $g_bPrevHooksReg Then
-		GUIRegisterMsg(0x0047, "_Prev_WM_WINDOWPOSCHANGED") ; WM_WINDOWPOSCHANGED
 		GUIRegisterMsg($WM_NOTIFY, "_Prev_WM_NOTIFY")
+		GUIRegisterMsg(0x020A, "_Prev_WM_MOUSEWHEEL")  ; WM_MOUSEWHEEL
+		GUIRegisterMsg(0x0201, "_Prev_WM_LBUTTONDOWN") ; WM_LBUTTONDOWN
+		GUIRegisterMsg(0x0200, "_Prev_WM_MOUSEMOVE")   ; WM_MOUSEMOVE
+		GUIRegisterMsg(0x0202, "_Prev_WM_LBUTTONUP")   ; WM_LBUTTONUP
+		GUIRegisterMsg(0x0204, "_Prev_WM_RBUTTONDOWN") ; WM_RBUTTONDOWN
+		GUIRegisterMsg(0x0205, "_Prev_WM_RBUTTONUP")   ; WM_RBUTTONUP
+		GUIRegisterMsg(0x0207, "_Prev_WM_MBUTTONDOWN") ; WM_MBUTTONDOWN
+		GUIRegisterMsg(0x0020, "_Prev_WM_SETCURSOR")   ; WM_SETCURSOR
 		$g_bPrevHooksReg = True
 	EndIf
 
@@ -165,12 +181,15 @@ Func _Prev_Close()
 		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $g_hPrevFallbackBmp)
 		$g_hPrevFallbackBmp = 0
 	EndIf
+	_Prev_TlDisposeBitmaps()
 	GUIDelete($g_hPrevGUI)
 	$g_hPrevGUI = 0
 	$g_hPrevLV = 0
 	$g_iPrevCurBlk = -1
 	$g_iPrevPendingSelRow = -1
 	$g_bPrevPendingPlayMix = False
+	$g_iPrevTlDragMode = 0
+	$g_bPrevTlNeedRedraw = False
 	$g_sPrevLoadedVideo = ""
 	If $idBtnSrtPreview <> 0 Then GUICtrlSetData($idBtnSrtPreview, "Превью " & ChrW(0x25B6))
 EndFunc
@@ -179,6 +198,7 @@ Func _Prev_ShutdownProcess()
 	_Prev_StopPlayback()
 	_Prev_ShutdownMpv()
 	_Prev_CleanupTempFiles()
+	_Prev_TlDisposeBitmaps()
 EndFunc
 
 Func _Prev_SetBusyMode($bBusy)
@@ -190,12 +210,13 @@ Func _Prev_SetBusyMode($bBusy)
 	GUICtrlSetState($idPrevBtnClearTxt, $iMutState)
 	GUICtrlSetState($idPrevBtnDelWav,   $iMutState)
 	GUICtrlSetState($idPrevEdText,      $iMutState)
+	GUICtrlSetState($idPrevCmbEmo,      $iMutState)
 EndFunc
 
 Func _Prev_ShowSyncError($iFirstBlkIdx, $sChainNums, $sReportPath)
 	Local $sMsg = ($sChainNums <> "") _
-			? ("Блоки " & $sChainNums & " накладываются — укоротите текст") _
-			: "Обнаружено наложение реплик — укоротите текст"
+			? ("Блоки " & $sChainNums & " накладываются - укоротите текст") _
+			: "Обнаружено наложение реплик - укоротите текст"
 	$g_sPrevErrText = $sMsg
 	$g_sPrevErrReportPath = $sReportPath
 
@@ -223,44 +244,99 @@ Func _Prev_ApplyErrBarUI()
 	Local $sTxt = ($g_sPrevErrText <> "") ? $g_sPrevErrText : "Синхронизация: ошибок нет"
 	GUICtrlSetData($idPrevEdErr, $sTxt)
 
-	Local $sRep = _Prev_ResolveReportPath()
-	GUICtrlSetState($idPrevBtnErrRep, ($sRep <> "" And FileExists($sRep)) ? $GUI_ENABLE : $GUI_DISABLE)
+	Local $bHasSrt = ($g_sPrevSrtPath <> "" And FileExists($g_sPrevSrtPath))
+	GUICtrlSetState($idPrevBtnErrRep, $bHasSrt ? $GUI_ENABLE : $GUI_DISABLE)
 EndFunc
 
-Func _Prev_ResolveReportPath()
-	If $g_sPrevErrReportPath <> "" And FileExists($g_sPrevErrReportPath) Then Return $g_sPrevErrReportPath
-	If $g_sPrevProjDir <> "" Then
-		If FileExists($g_sPrevProjDir & "\sync_stop_report.txt") Then Return $g_sPrevProjDir & "\sync_stop_report.txt"
-		If FileExists($g_sPrevProjDir & "\sync_report.txt") Then Return $g_sPrevProjDir & "\sync_report.txt"
+; Находит системный редактор для .txt через AssocQueryStringW (Notepad++, EditPlus и т.д.)
+Func _Prev_FindSystemTextEditor()
+	Local $tBuf = DllStructCreate("wchar[1024]")
+	Local $aRes = DllCall("shlwapi.dll", "long", "AssocQueryStringW", _
+			"dword", 0x00000040, _ ; ASSOCF_NOTRUNCATE
+			"dword", 2, _          ; ASSOCSTR_EXECUTABLE
+			"wstr", ".txt", _
+			"wstr", "open", _
+			"struct*", $tBuf, _
+			"dword*", 1024)
+	If Not @error And $aRes[0] = 0 Then
+		Local $sExe = StringStripWS(DllStructGetData($tBuf, 1), 3)
+		If $sExe <> "" And FileExists($sExe) Then Return $sExe
 	EndIf
-	Return ""
+	Return @WindowsDir & "\notepad.exe"
 EndFunc
 
-Func _Prev_OpenErrorReport()
-	Local $sRep = _Prev_ResolveReportPath()
-	If $sRep <> "" And FileExists($sRep) Then
-		ShellExecute($sRep)
+Func _Prev_OpenSrtInEditor()
+	If $g_sPrevSrtPath = "" Or Not FileExists($g_sPrevSrtPath) Then
+		GUICtrlSetData($idPrevEdErr, "Файл субтитров (.srt) не выбран")
+		Return
+	EndIf
+	Local $sEditor = _Prev_FindSystemTextEditor()
+	Run('"' & $sEditor & '" "' & $g_sPrevSrtPath & '"')
+EndFunc
+
+Func _Prev_RecordSrtStamp()
+	If $g_sPrevSrtPath <> "" And FileExists($g_sPrevSrtPath) Then
+		$g_sPrevSrtMTime = FileGetTime($g_sPrevSrtPath, 0, 1)
+		$g_iPrevSrtSize  = FileGetSize($g_sPrevSrtPath)
 	Else
-		GUICtrlSetData($idPrevEdErr, "Файл отчёта синхронизации ещё не создан")
+		$g_sPrevSrtMTime = ""
+		$g_iPrevSrtSize  = -1
+	EndIf
+EndFunc
+
+Func _Prev_CheckExternalSrtChange()
+	If $g_hPrevGUI = 0 Or $g_bPrevBusy Or $g_iPrevTlDragMode <> 0 Then Return
+	If $g_sPrevSrtPath = "" Or Not FileExists($g_sPrevSrtPath) Then Return
+	If TimerDiff($g_hPrevSrtWatchTimer) < 700 Then Return
+	$g_hPrevSrtWatchTimer = TimerInit()
+
+	Local $sCurMTime = FileGetTime($g_sPrevSrtPath, 0, 1)
+	Local $iCurSize  = FileGetSize($g_sPrevSrtPath)
+	If $sCurMTime <> $g_sPrevSrtMTime Or $iCurSize <> $g_iPrevSrtSize Then
+		Sleep(150) ; даём внешнему редактору дописать файл на диск
+		_Log("[Превью] Обнаружено внешнее изменение .srt - автообновление списка.")
+		_Prev_ReloadProject()
 	EndIf
 EndFunc
 
 Func _Prev_Tick()
 	If $g_hPrevGUI = 0 Then Return
 
-	; Авто-остановка прослушки по окончании клипа
+	; 1. Авто-остановка прослушки по окончании клипа
 	If $g_bPrevPlaying And $g_iPrevStopAfterMs > 0 And TimerDiff($g_hPrevStopTimer) >= $g_iPrevStopAfterMs Then
 		_Prev_StopPlayback()
 	EndIf
 
-	; Отложенная смена выбранной строки из WM_NOTIFY
+	; 2. Плавный бегущий плейхед во время прослушки (~22 FPS)
+	If $g_bPrevPlaying And $g_iPrevPlayStartMs >= 0 And TimerDiff($g_hPrevPlayheadTimer) >= 45 Then
+		$g_hPrevPlayheadTimer = TimerInit()
+		Local $iCurMs = $g_iPrevPlayStartMs + Int(TimerDiff($g_hPrevStopTimer))
+		_Prev_TlBlitWithPlayhead($iCurMs)
+	EndIf
+
+	; 3. Отложенная перерисовка таймлайна (после зума/перетаскивания)
+	If $g_bPrevTlNeedRedraw Then
+		$g_bPrevTlNeedRedraw = False
+		_Prev_TlRenderBase()
+	EndIf
+
+	; 4. Обновление строки в ListView 4 раза в секунду во время перетаскивания
+	If $g_iPrevTlDragMode >= 1 And $g_iPrevTlDragMode <= 3 And TimerDiff($g_hPrevDragLvTimer) >= 250 Then
+		$g_hPrevDragLvTimer = TimerInit()
+		_Prev_RefreshCurrentRow()
+	EndIf
+
+	; 5. Автоподхват внешних ручных правок .srt
+	_Prev_CheckExternalSrtChange()
+
+	; 6. Отложенная смена выбранной строки из WM_NOTIFY
 	If $g_iPrevPendingSelRow >= 0 Then
 		Local $iRow = $g_iPrevPendingSelRow
 		$g_iPrevPendingSelRow = -1
 		_Prev_OnSelectRow($iRow)
 	EndIf
 
-	; Отложенный двойной клик по строке
+	; 7. Отложенный двойной клик по строке
 	If $g_bPrevPendingPlayMix Then
 		$g_bPrevPendingPlayMix = False
 		If $g_iPrevCurBlk >= 0 Then
@@ -288,12 +364,8 @@ Func _Prev_HandleMsg($iCtrlId)
 			_Prev_PlayWavOnly()
 		Case $idPrevBtnStop
 			_Prev_StopPlayback()
-		Case $idPrevCmbFilter
-			_Prev_PopulateListView()
-		Case $idPrevBtnJump
-			_Prev_JumpToBlockNum()
 		Case $idPrevBtnErrRep
-			_Prev_OpenErrorReport()
+			_Prev_OpenSrtInEditor()
 		Case $idPrevBtnSaveTxt
 			If Not $g_bPrevBusy Then _Prev_SaveBlockText()
 		Case $idPrevBtnGender
@@ -327,7 +399,7 @@ Func _Prev_GetWorkAreaForHwnd($hWnd, ByRef $iWL, ByRef $iWT, ByRef $iWR, ByRef $
 	$iWT = 0
 	$iWR = @DesktopWidth
 	$iWB = @DesktopHeight
-	Local $aMon = DllCall("user32.dll", "handle", "MonitorFromWindow", "hwnd", $hWnd, "dword", 2) ; MONITOR_DEFAULTTONEAREST
+	Local $aMon = DllCall("user32.dll", "handle", "MonitorFromWindow", "hwnd", $hWnd, "dword", 2)
 	If @error Or $aMon[0] = 0 Then Return
 	Local $tMI = DllStructCreate("dword cbSize;long rcMon[4];long rcWork[4];dword dwFlags")
 	DllStructSetData($tMI, "cbSize", DllStructGetSize($tMI))
@@ -349,11 +421,12 @@ Func _Prev_CalcDockXY($iOuterW, ByRef $iOutX, ByRef $iOutY)
 	Local $iWL = 0, $iWT = 0, $iWR = @DesktopWidth, $iWB = @DesktopHeight
 	_Prev_GetWorkAreaForHwnd($hGUI, $iWL, $iWT, $iWR, $iWB)
 
+	Local $iGap = _S(4)
 	$iOutY = $iMT
-	If ($iMR + 4 + $iOuterW) <= $iWR Then
-		$iOutX = $iMR + 4
-	ElseIf ($iML - 4 - $iOuterW) >= $iWL Then
-		$iOutX = $iML - 4 - $iOuterW
+	If ($iMR + $iGap + $iOuterW) <= $iWR Then
+		$iOutX = $iMR + $iGap
+	ElseIf ($iML - $iGap - $iOuterW) >= $iWL Then
+		$iOutX = $iML - $iGap - $iOuterW
 	Else
 		$iOutX = $iWR - $iOuterW
 		If $iOutX < $iWL Then $iOutX = $iWL
@@ -362,26 +435,33 @@ EndFunc
 
 Func _Prev_SyncDockPos()
 	If $g_hPrevGUI = 0 Or $g_bPrevSyncingPos Then Return
-	If BitAND(WinGetState($hGUI), 16) Then Return ; свёрнуто
+	If BitAND(WinGetState($hGUI), 16) Then Return
 	$g_bPrevSyncingPos = True
 
 	Local $tPrev = _WinAPI_GetWindowRect($g_hPrevGUI)
 	Local $iOuterW = DllStructGetData($tPrev, "Right") - DllStructGetData($tPrev, "Left")
-	If $iOuterW < 200 Then $iOuterW = 546
+	If $iOuterW < _S(200) Then $iOuterW = _S(546)
 
 	Local $iX = 0, $iY = 0
 	_Prev_CalcDockXY($iOuterW, $iX, $iY)
 
-	; SWP_NOSIZE (0x01) | SWP_NOZORDER (0x04) | SWP_NOACTIVATE (0x10) = 0x15
 	DllCall("user32.dll", "bool", "SetWindowPos", "hwnd", $g_hPrevGUI, "hwnd", 0, _
 			"int", $iX, "int", $iY, "int", 0, "int", 0, "uint", 0x0015)
 	$g_bPrevSyncingPos = False
 EndFunc
 
-Func _Prev_WM_WINDOWPOSCHANGED($hWnd, $iMsg, $wParam, $lParam)
+Func _Dock_EnsureHooksRegistered()
+	If Not $g_bDockHookReg Then
+		GUIRegisterMsg(0x0047, "_Dock_WM_WINDOWPOSCHANGED")
+		$g_bDockHookReg = True
+	EndIf
+EndFunc
+
+Func _Dock_WM_WINDOWPOSCHANGED($hWnd, $iMsg, $wParam, $lParam)
 	#forceref $iMsg, $wParam, $lParam
-	If $hWnd = $hGUI And $g_hPrevGUI <> 0 Then
-		_Prev_SyncDockPos()
+	If $hWnd = $hGUI Then
+		If $g_hPrevGUI <> 0 Then _Prev_SyncDockPos()
+		If $g_hMusicGUI <> 0 Then _Music_SyncDockPos()
 	EndIf
 	Return $GUI_RUNDEFMSG
 EndFunc
@@ -413,6 +493,511 @@ Func _Prev_WM_NOTIFY($hWnd, $iMsg, $wParam, $lParam)
 EndFunc
 
 ; =========================================================
+; ТАЙМЛАЙН БЛОКОВ + ВЕЙВФОРМА ОРИГИНАЛА (GDI+, 516x40)
+; =========================================================
+
+Func _Prev_TlDisposeBitmaps()
+	If $g_hPrevTlBaseBmp <> 0 Then
+		_GDIPlus_BitmapDispose($g_hPrevTlBaseBmp)
+		$g_hPrevTlBaseBmp = 0
+	EndIf
+	If $g_hPrevTlDisplayHBmp <> 0 Then
+		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $g_hPrevTlDisplayHBmp)
+		$g_hPrevTlDisplayHBmp = 0
+	EndIf
+EndFunc
+
+Func _Prev_TlMsToX($iMs)
+	Local $iSpan = $g_iPrevTlViewEndMs - $g_iPrevTlViewStartMs
+	If $iSpan <= 0 Then Return 0
+	Return (($iMs - $g_iPrevTlViewStartMs) / $iSpan) * Number(_S(516))
+EndFunc
+
+Func _Prev_TlXToMs($fX)
+	Local $iSpan = $g_iPrevTlViewEndMs - $g_iPrevTlViewStartMs
+	Return Int(Round($g_iPrevTlViewStartMs + ($fX / Number(_S(516))) * $iSpan))
+EndFunc
+
+Func _Prev_TlGetNeighborBounds($iBlk, ByRef $iPrevEndOut, ByRef $iNextStartOut)
+	$iPrevEndOut = 0
+	$iNextStartOut = 999999999
+	Local $iN = UBound($g_aPrevBlocks)
+	If $iBlk > 0 Then $iPrevEndOut = $g_aPrevBlocks[$iBlk - 1][2]
+	If $iBlk >= 0 And $iBlk < ($iN - 1) Then $iNextStartOut = $g_aPrevBlocks[$iBlk + 1][1]
+EndFunc
+
+; Сброс окна просмотра так, чтобы слева и справа было видно ~1/10 соседних блоков (с ограничением на большие паузы)
+Func _Prev_TlResetViewForBlock($iBlk)
+	If $iBlk < 0 Or $iBlk >= UBound($g_aPrevBlocks) Then Return
+	Local $iS = $g_aPrevBlocks[$iBlk][1]
+	Local $iE = $g_aPrevBlocks[$iBlk][2]
+	Local $iDur = $iE - $iS
+	If $iDur < 300 Then $iDur = 300
+
+	Local $iPrevEnd = 0, $iNextStart = 999999999
+	_Prev_TlGetNeighborBounds($iBlk, $iPrevEnd, $iNextStart)
+
+	Local $iGapL = ($iBlk > 0) ? ($iS - $iPrevEnd) : 1500
+	Local $iGapR = ($iBlk < UBound($g_aPrevBlocks) - 1) ? ($iNextStart - $iE) : 1500
+	If $iGapL < 0 Then $iGapL = 0
+	If $iGapR < 0 Then $iGapR = 0
+	If $iGapL > 4000 Then $iGapL = 4000
+	If $iGapR > 4000 Then $iGapR = 4000
+
+	; Внутренняя зона (8/10) = gapL + block + gapR, по 1/10 с боков на края соседей
+	Local $iInnerSpan = $iGapL + $iDur + $iGapR
+	If $iInnerSpan < 1500 Then $iInnerSpan = 1500
+	Local $iTotalSpan = Int($iInnerSpan / 0.80)
+	Local $iSideSpan  = Int($iTotalSpan * 0.10)
+
+	Local $iMid = Int(($iS + $iE) / 2)
+	Local $iVStart = ($iBlk > 0 And $iGapL < 4000) ? ($iPrevEnd - $iSideSpan) : ($iMid - Int($iTotalSpan / 2))
+	Local $iVEnd   = $iVStart + $iTotalSpan
+	If $iVStart < 0 Then
+		$iVStart = 0
+		$iVEnd = $iTotalSpan
+	EndIf
+
+	$g_iPrevTlViewStartMs = $iVStart
+	$g_iPrevTlViewEndMs   = $iVEnd
+EndFunc
+
+; Извлекает лёгкий буфер PCM 2000 Гц (+/- 10 сек вокруг текущего блока) для мгновенной вейвформы
+Func _Prev_TlLoadWaveformForBlock($iBlk)
+	$g_dPrevWfPcm = Binary("")
+	$g_iPrevWfStartMs = 0
+	$g_iPrevWfDurMs = 0
+	If $iBlk < 0 Or $iBlk >= UBound($g_aPrevBlocks) Then Return
+	If $g_sPrevVidPath = "" Or Not FileExists($g_sPrevVidPath) Or Not FileExists($g_sFfmpegExe) Then Return
+
+	Local $iMidMs = Int(($g_aPrevBlocks[$iBlk][1] + $g_aPrevBlocks[$iBlk][2]) / 2)
+	Local $iWinStart = $iMidMs - 10000
+	If $iWinStart < 0 Then $iWinStart = 0
+	Local $iWinDur = 20000
+
+	Local $sTmpPcm = _Prev_GetTmpDir() & "\_preview_wf.pcm"
+	FileDelete($sTmpPcm)
+	Local $sStartSec = StringReplace(StringFormat("%.3f", $iWinStart / 1000.0), ",", ".")
+	Local $sDurSec   = StringReplace(StringFormat("%.3f", $iWinDur / 1000.0), ",", ".")
+	Local $sCmd = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -ss ' & $sStartSec & ' -t ' & $sDurSec & _
+			' -i "' & $g_sPrevVidPath & '" -map 0:a:0 -vn -ac 1 -ar 2000 -f s16le "' & $sTmpPcm & '"'
+	RunWait($sCmd, $g_sBinDir, @SW_HIDE)
+
+	If FileExists($sTmpPcm) And FileGetSize($sTmpPcm) >= 200 Then
+		Local $hF = FileOpen($sTmpPcm, 16)
+		If $hF <> -1 Then
+			$g_dPrevWfPcm = FileRead($hF)
+			FileClose($hF)
+			$g_iPrevWfStartMs = $iWinStart
+			$g_iPrevWfDurMs   = Int((BinaryLen($g_dPrevWfPcm) / 4000.0) * 1000.0) ; 2000 Hz * 2 bytes = 4000 B/s
+		EndIf
+		FileDelete($sTmpPcm)
+	EndIf
+EndFunc
+
+Func _Prev_TlRenderBase()
+	If $g_hPrevGUI = 0 Or $idPrevPicTimeline = 0 Then Return
+	Local $iW = _S(516), $iH = _S(68)
+	Local $iTopH = _S(20)
+	Local $iBotH = $iH - $iTopH
+	Local $iWfMidY = $iTopH + Int($iBotH / 2)
+	Local $iWfMaxAmp = Int($iBotH / 2) - _S(2)
+	If $iWfMaxAmp < 10 Then $iWfMaxAmp = 10
+
+	If $g_hPrevTlBaseBmp <> 0 Then _GDIPlus_BitmapDispose($g_hPrevTlBaseBmp)
+	$g_hPrevTlBaseBmp = _GDIPlus_BitmapCreateFromScan0($iW, $iH)
+	Local $hGfx = _GDIPlus_ImageGetGraphicsContext($g_hPrevTlBaseBmp)
+	_GDIPlus_GraphicsSetSmoothingMode($hGfx, 2)
+
+	; Фон верхней полосы (таймлайн) и нижней полосы (увеличенная вейвформа)
+	Local $hBrTopBg  = _GDIPlus_BrushCreateSolid(0xFF2B241C)
+	Local $hBrBotBg  = _GDIPlus_BrushCreateSolid(0xFF191613)
+	Local $hBrNeigh  = _GDIPlus_BrushCreateSolid(0xFFB58E58)
+	Local $hBrCur    = _GDIPlus_BrushCreateSolid(0xFF3E9E47)
+	Local $hBrHandle = _GDIPlus_BrushCreateSolid(0xFFA8F0A8)
+	Local $hPenSep   = _GDIPlus_PenCreate(0xFF5A4A38, 1)
+	Local $hPenCurBd = _GDIPlus_PenCreate(0xFF7BE884, 1)
+	Local $hPenWf    = _GDIPlus_PenCreate(0xFFD6A85C, 1)
+	Local $hPenWfMid = _GDIPlus_PenCreate(0xFF3A3128, 1)
+
+	_GDIPlus_GraphicsFillRect($hGfx, 0, 0, $iW, $iTopH, $hBrTopBg)
+	_GDIPlus_GraphicsFillRect($hGfx, 0, $iTopH, $iW, $iBotH, $hBrBotBg)
+	_GDIPlus_GraphicsDrawLine($hGfx, 0, $iTopH, $iW, $iTopH, $hPenSep)
+	_GDIPlus_GraphicsDrawLine($hGfx, 0, $iWfMidY, $iW, $iWfMidY, $hPenWfMid)
+
+	Local $iN = UBound($g_aPrevBlocks)
+	If $g_iPrevCurBlk >= 0 And $g_iPrevCurBlk < $iN Then
+		; Рисуем видимые соседние блоки (до 5 слева и 5 справа)
+		Local $iMinB = ($g_iPrevCurBlk - 5 >= 0) ? ($g_iPrevCurBlk - 5) : 0
+		Local $iMaxB = ($g_iPrevCurBlk + 5 < $iN) ? ($g_iPrevCurBlk + 5) : ($iN - 1)
+		Local $iBlkPadY = _S(3)
+		Local $iBlkH    = $iTopH - ($iBlkPadY * 2)
+		Local $iHdlW    = _S(3)
+
+		For $b = $iMinB To $iMaxB
+			If $b = $g_iPrevCurBlk Then ContinueLoop
+			Local $fX1 = _Prev_TlMsToX($g_aPrevBlocks[$b][1])
+			Local $fX2 = _Prev_TlMsToX($g_aPrevBlocks[$b][2])
+			If $fX2 < 0 Or $fX1 > $iW Then ContinueLoop
+			If $fX1 < 0 Then $fX1 = 0
+			If $fX2 > $iW Then $fX2 = $iW
+			If ($fX2 - $fX1) < 2 Then $fX2 = $fX1 + 2
+			_GDIPlus_GraphicsFillRect($hGfx, $fX1, $iBlkPadY, $fX2 - $fX1, $iBlkH, $hBrNeigh)
+		Next
+
+		; Рисуем текущий зелёный блок + светлые ручки по краям
+		Local $fCX1 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][1])
+		Local $fCX2 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][2])
+		If $fCX2 >= 0 And $fCX1 <= $iW Then
+			Local $fDrawX1 = ($fCX1 < 0) ? 0 : $fCX1
+			Local $fDrawX2 = ($fCX2 > $iW) ? $iW : $fCX2
+			Local $fDrawW  = $fDrawX2 - $fDrawX1
+			If $fDrawW < 4 Then $fDrawW = 4
+			_GDIPlus_GraphicsFillRect($hGfx, $fDrawX1, 1, $fDrawW, $iTopH - 2, $hBrCur)
+			_GDIPlus_GraphicsDrawRect($hGfx, $fDrawX1, 1, $fDrawW, $iTopH - 3, $hPenCurBd)
+			If $fCX1 >= 0 And $fCX1 <= $iW - 2 Then _GDIPlus_GraphicsFillRect($hGfx, $fCX1, $iBlkPadY, $iHdlW, $iBlkH, $hBrHandle)
+			If $fCX2 >= 2 And $fCX2 <= $iW Then _GDIPlus_GraphicsFillRect($hGfx, $fCX2 - $iHdlW, $iBlkPadY, $iHdlW, $iBlkH, $hBrHandle)
+		EndIf
+
+		; Рисуем осциллограмму оригинала из кэша PCM (2000 Гц, s16le)
+		Local $iPcmBytes = BinaryLen($g_dPrevWfPcm)
+		If $iPcmBytes >= 4 Then
+			Local $iTotalSamples = Int($iPcmBytes / 2)
+			Local $tBytes = DllStructCreate("byte[" & $iPcmBytes & "]")
+			DllStructSetData($tBytes, 1, $g_dPrevWfPcm)
+			Local $tPcm = DllStructCreate("short[" & $iTotalSamples & "]", DllStructGetPtr($tBytes))
+
+			Local $iViewSpan = $g_iPrevTlViewEndMs - $g_iPrevTlViewStartMs
+			Local $fMsPerPx  = $iViewSpan / $iW
+
+			For $px = 0 To $iW - 1 Step 2
+				Local $fMs0 = $g_iPrevTlViewStartMs + ($px * $fMsPerPx)
+				Local $fMs1 = $fMs0 + ($fMsPerPx * 2.0)
+				Local $iS0 = Int(($fMs0 - $g_iPrevWfStartMs) * 2.0) ; 2 samples per ms
+				Local $iS1 = Int(($fMs1 - $g_iPrevWfStartMs) * 2.0)
+				If $iS1 < 1 Or $iS0 >= $iTotalSamples Then ContinueLoop
+				If $iS0 < 1 Then $iS0 = 1
+				If $iS1 > $iTotalSamples Then $iS1 = $iTotalSamples
+
+				Local $iStep = Int(($iS1 - $iS0) / 12)
+				If $iStep < 1 Then $iStep = 1
+				Local $iPeak = 0
+				For $s = $iS0 To $iS1 Step $iStep
+					Local $iV = Abs(DllStructGetData($tPcm, 1, $s))
+					If $iV > $iPeak Then $iPeak = $iV
+				Next
+
+				Local $iBarH = Int(($iPeak / 22000.0) * Number($iWfMaxAmp))
+				If $iBarH = 0 And $iPeak > 250 Then $iBarH = 1
+				If $iBarH > $iWfMaxAmp Then $iBarH = $iWfMaxAmp
+				If $iBarH >= 1 Then
+					_GDIPlus_GraphicsDrawLine($hGfx, $px, $iWfMidY - $iBarH, $px, $iWfMidY + $iBarH, $hPenWf)
+				EndIf
+			Next
+		EndIf
+	EndIf
+
+	_GDIPlus_BrushDispose($hBrTopBg)
+	_GDIPlus_BrushDispose($hBrBotBg)
+	_GDIPlus_BrushDispose($hBrNeigh)
+	_GDIPlus_BrushDispose($hBrCur)
+	_GDIPlus_BrushDispose($hBrHandle)
+	_GDIPlus_PenDispose($hPenSep)
+	_GDIPlus_PenDispose($hPenCurBd)
+	_GDIPlus_PenDispose($hPenWf)
+	_GDIPlus_PenDispose($hPenWfMid)
+	_GDIPlus_GraphicsDispose($hGfx)
+
+	_Prev_TlBlitWithPlayhead(-1)
+EndFunc
+
+Func _Prev_TlBlitWithPlayhead($iPlayheadMs = -1)
+	If $g_hPrevTlBaseBmp = 0 Or $idPrevPicTimeline = 0 Then Return
+	Local $iW = _S(516), $iH = _S(68)
+	Local $hBmp = _GDIPlus_BitmapCloneArea($g_hPrevTlBaseBmp, 0, 0, $iW, $iH, $GDIP_PXF32ARGB)
+	If $hBmp = 0 Then Return
+
+	If $iPlayheadMs >= 0 Then
+		Local $fPX = _Prev_TlMsToX($iPlayheadMs)
+		If $fPX >= 0 And $fPX <= $iW Then
+			Local $hGfx = _GDIPlus_ImageGetGraphicsContext($hBmp)
+			Local $hPenPh = _GDIPlus_PenCreate(0xFFFF453A, 2)
+			_GDIPlus_GraphicsDrawLine($hGfx, $fPX, 0, $fPX, $iH, $hPenPh)
+			_GDIPlus_PenDispose($hPenPh)
+			_GDIPlus_GraphicsDispose($hGfx)
+		EndIf
+	EndIf
+
+	Local $hHBitmap = _GDIPlus_BitmapCreateHBITMAPFromBitmap($hBmp)
+	_GDIPlus_BitmapDispose($hBmp)
+	If $hHBitmap = 0 Then Return
+
+	Local $hOld = DllCall("user32.dll", "handle", "SendMessageW", _
+			"hwnd", GUICtrlGetHandle($idPrevPicTimeline), _
+			"uint", 0x0172, _
+			"wparam", 0, _
+			"lparam", $hHBitmap)
+	If $g_hPrevTlDisplayHBmp <> 0 Then
+		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $g_hPrevTlDisplayHBmp)
+	EndIf
+	$g_hPrevTlDisplayHBmp = $hHBitmap
+	If Not @error And $hOld[0] <> 0 And $hOld[0] <> $hHBitmap Then
+		DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $hOld[0])
+	EndIf
+EndFunc
+
+Func _Prev_TlClientToLocal($iClientX, $iClientY, ByRef $iLocalX, ByRef $iLocalY)
+	$iLocalX = $iClientX - _S(12)
+	$iLocalY = $iClientY - _S(330)
+	Return ($iLocalX >= 0 And $iLocalX <= _S(516) And $iLocalY >= 0 And $iLocalY <= _S(68))
+EndFunc
+
+Func _Prev_WM_MOUSEWHEEL($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $lParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+
+	; Проверяем, находится ли курсор над полосой таймлайна
+	Local $tPt = DllStructCreate("long x;long y")
+	DllCall("user32.dll", "bool", "GetCursorPos", "struct*", $tPt)
+	DllCall("user32.dll", "bool", "ScreenToClient", "hwnd", $g_hPrevGUI, "struct*", $tPt)
+	Local $iLX = 0, $iLY = 0
+	If Not _Prev_TlClientToLocal(DllStructGetData($tPt, "x"), DllStructGetData($tPt, "y"), $iLX, $iLY) Then
+		Return $GUI_RUNDEFMSG
+	EndIf
+
+	Local $iDelta = BitShift($wParam, 16)
+	If $iDelta >= 32768 Then $iDelta -= 65536
+	If $iDelta = 0 Then Return 0
+
+	Local $iSpan = $g_iPrevTlViewEndMs - $g_iPrevTlViewStartMs
+	Local $iNewSpan = ($iDelta > 0) ? Int($iSpan * 0.80) : Int($iSpan * 1.25)
+	If $iNewSpan < 800 Then $iNewSpan = 800
+	If $iNewSpan > 20000 Then $iNewSpan = 20000
+
+	; Центрируем зум вокруг середины текущего блока
+	Local $iMid = Int(($g_aPrevBlocks[$g_iPrevCurBlk][1] + $g_aPrevBlocks[$g_iPrevCurBlk][2]) / 2)
+	Local $iNewS = $iMid - Int($iNewSpan / 2)
+	If $iNewS < 0 Then $iNewS = 0
+	$g_iPrevTlViewStartMs = $iNewS
+	$g_iPrevTlViewEndMs   = $iNewS + $iNewSpan
+	$g_bPrevTlNeedRedraw  = True
+	Return 0
+EndFunc
+
+Func _Prev_WM_MBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+	Local $iCX = BitAND($lParam, 0xFFFF)
+	Local $iCY = BitShift($lParam, 16)
+	Local $iLX = 0, $iLY = 0
+	If _Prev_TlClientToLocal($iCX, $iCY, $iLX, $iLY) Then
+		_Prev_TlResetViewForBlock($g_iPrevCurBlk)
+		$g_bPrevTlNeedRedraw = True
+		Return 0
+	EndIf
+	Return $GUI_RUNDEFMSG
+EndFunc
+
+Func _Prev_WM_LBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_bPrevBusy Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+	Local $iCX = BitAND($lParam, 0xFFFF)
+	Local $iCY = BitShift($lParam, 16)
+	Local $iLX = 0, $iLY = 0
+	If Not _Prev_TlClientToLocal($iCX, $iCY, $iLX, $iLY) Then Return $GUI_RUNDEFMSG
+
+	Local $fX1 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][1])
+	Local $fX2 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][2])
+
+	Local $iMode = 0
+	If Abs($iLX - $fX1) <= _S(7) Then
+		$iMode = 1 ; левый край
+	ElseIf Abs($iLX - $fX2) <= _S(7) Then
+		$iMode = 2 ; правый край
+	ElseIf $iLX > $fX1 And $iLX < $fX2 Then
+		$iMode = 3 ; центр (перемещение)
+	EndIf
+
+	If $iMode > 0 Then
+		$g_iPrevTlDragMode    = $iMode
+		$g_iPrevTlDragStartX  = $iLX
+		$g_iPrevTlDragOrigS   = $g_aPrevBlocks[$g_iPrevCurBlk][1]
+		$g_iPrevTlDragOrigE   = $g_aPrevBlocks[$g_iPrevCurBlk][2]
+		$g_hPrevDragLvTimer   = TimerInit()
+		DllCall("user32.dll", "hwnd", "SetCapture", "hwnd", $g_hPrevGUI)
+		Return 0
+	EndIf
+	Return $GUI_RUNDEFMSG
+EndFunc
+
+Func _Prev_WM_RBUTTONDOWN($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+	Local $iCX = BitAND($lParam, 0xFFFF)
+	Local $iCY = BitShift($lParam, 16)
+	Local $iLX = 0, $iLY = 0
+	If _Prev_TlClientToLocal($iCX, $iCY, $iLX, $iLY) Then
+		$g_iPrevTlDragMode    = 4 ; панорамирование вида ПКМ
+		$g_iPrevTlDragStartX  = $iLX
+		$g_iPrevTlDragOrigVS  = $g_iPrevTlViewStartMs
+		$g_iPrevTlDragOrigVE  = $g_iPrevTlViewEndMs
+		DllCall("user32.dll", "hwnd", "SetCapture", "hwnd", $g_hPrevGUI)
+		Return 0
+	EndIf
+	Return $GUI_RUNDEFMSG
+EndFunc
+
+Func _Prev_WM_MOUSEMOVE($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+	If $g_iPrevTlDragMode = 0 Then Return $GUI_RUNDEFMSG
+
+	Local $iCX = BitAND($lParam, 0xFFFF)
+	If $iCX >= 32768 Then $iCX -= 65536
+	Local $iLX = $iCX - _S(12)
+	Local $iDx = $iLX - $g_iPrevTlDragStartX
+	Local $iSpan = $g_iPrevTlViewEndMs - $g_iPrevTlViewStartMs
+	Local $iDms = Int(Round(($iDx / Number(_S(516))) * $iSpan))
+
+	If $g_iPrevTlDragMode = 4 Then
+		; Сдвиг вида внутри вырезанного буфера вейвформы
+		Local $iNewVS = $g_iPrevTlDragOrigVS - $iDms
+		Local $iNewVE = $g_iPrevTlDragOrigVE - $iDms
+		Local $iMinBound = ($g_iPrevWfDurMs > 0) ? $g_iPrevWfStartMs : 0
+		Local $iMaxBound = ($g_iPrevWfDurMs > 0) ? ($g_iPrevWfStartMs + $g_iPrevWfDurMs) : ($g_aPrevBlocks[$g_iPrevCurBlk][2] + 10000)
+		If $iNewVS < $iMinBound Then
+			$iNewVS = $iMinBound
+			$iNewVE = $iNewVS + $iSpan
+		EndIf
+		If $iNewVE > $iMaxBound Then
+			$iNewVE = $iMaxBound
+			$iNewVS = $iNewVE - $iSpan
+			If $iNewVS < 0 Then $iNewVS = 0
+		EndIf
+		$g_iPrevTlViewStartMs = $iNewVS
+		$g_iPrevTlViewEndMs   = $iNewVE
+		$g_bPrevTlNeedRedraw  = True
+		Return 0
+	EndIf
+
+	Local $iPrevEnd = 0, $iNextStart = 999999999
+	_Prev_TlGetNeighborBounds($g_iPrevCurBlk, $iPrevEnd, $iNextStart)
+	Local $iMinStart = ($g_iPrevCurBlk > 0) ? ($iPrevEnd + $g_iSrtTimingGapMs) : 0
+	Local $iMaxEnd   = ($g_iPrevCurBlk < UBound($g_aPrevBlocks) - 1) ? ($iNextStart - $g_iSrtTimingGapMs) : 999999999
+
+	Local $iNewS = $g_iPrevTlDragOrigS
+	Local $iNewE = $g_iPrevTlDragOrigE
+
+	If $g_iPrevTlDragMode = 1 Then
+		$iNewS = $g_iPrevTlDragOrigS + $iDms
+		If $iNewS < $iMinStart Then $iNewS = $iMinStart
+		If $iNewS > ($iNewE - 250) Then $iNewS = $iNewE - 250
+	ElseIf $g_iPrevTlDragMode = 2 Then
+		$iNewE = $g_iPrevTlDragOrigE + $iDms
+		If $iNewE > $iMaxEnd Then $iNewE = $iMaxEnd
+		If $iNewE < ($iNewS + 250) Then $iNewE = $iNewS + 250
+	ElseIf $g_iPrevTlDragMode = 3 Then
+		Local $iDur = $g_iPrevTlDragOrigE - $g_iPrevTlDragOrigS
+		$iNewS = $g_iPrevTlDragOrigS + $iDms
+		If $iNewS < $iMinStart Then $iNewS = $iMinStart
+		If ($iNewS + $iDur) > $iMaxEnd Then $iNewS = $iMaxEnd - $iDur
+		If $iNewS < $iMinStart Then $iNewS = $iMinStart
+		$iNewE = $iNewS + $iDur
+	EndIf
+
+	$g_aPrevBlocks[$g_iPrevCurBlk][1] = $iNewS
+	$g_aPrevBlocks[$g_iPrevCurBlk][2] = $iNewE
+	$g_aPrevBlocks[$g_iPrevCurBlk][3] = _SrtMsToTime($iNewS) & " --> " & _SrtMsToTime($iNewE)
+	$g_bPrevTlNeedRedraw = True
+	Return 0
+EndFunc
+
+Func _Prev_WM_LBUTTONUP($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam, $lParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Then Return $GUI_RUNDEFMSG
+	If $g_iPrevTlDragMode >= 1 And $g_iPrevTlDragMode <= 3 Then
+		$g_iPrevTlDragMode = 0
+		DllCall("user32.dll", "bool", "ReleaseCapture")
+
+		; Автоцентрирование: если центр зелёного блока ушёл >= 25% от центра полосы - центрируем
+		Local $iBlkMid = Int(($g_aPrevBlocks[$g_iPrevCurBlk][1] + $g_aPrevBlocks[$g_iPrevCurBlk][2]) / 2)
+		Local $iSpan   = $g_iPrevTlViewEndMs - $g_iPrevTlViewStartMs
+		Local $iViewMid = $g_iPrevTlViewStartMs + Int($iSpan / 2)
+		If $iSpan > 0 And Abs($iBlkMid - $iViewMid) >= ($iSpan * 0.25) Then
+			Local $iNS = $iBlkMid - Int($iSpan / 2)
+			If $iNS < 0 Then $iNS = 0
+			$g_iPrevTlViewStartMs = $iNS
+			$g_iPrevTlViewEndMs   = $iNS + $iSpan
+		EndIf
+
+		; Сохраняем обновлённый тайминг в .srt и обновляем штамп файла
+		If $g_sPrevSrtPath <> "" And FileExists($g_sPrevSrtPath) Then
+			_SrtWriteBlocksToSrt($g_sPrevSrtPath, $g_aPrevBlocks)
+			_Prev_RecordSrtStamp()
+		EndIf
+
+		_Prev_RefreshCurrentRow()
+		$g_bPrevTlNeedRedraw = True
+
+		; Обновляем кадр mpv на новое начало блока
+		Local $iSeekMs = $g_aPrevBlocks[$g_iPrevCurBlk][1] + 250
+		If $iSeekMs > $g_aPrevBlocks[$g_iPrevCurBlk][2] Then $iSeekMs = $g_aPrevBlocks[$g_iPrevCurBlk][1]
+		_Prev_SeekFrameMs($iSeekMs)
+		Return 0
+	EndIf
+	Return $GUI_RUNDEFMSG
+EndFunc
+
+
+Func _Prev_WM_SETCURSOR($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Or $g_iPrevCurBlk < 0 Then Return $GUI_RUNDEFMSG
+	Local $iHitTest = BitAND($lParam, 0xFFFF)
+	If $iHitTest <> 1 Then Return $GUI_RUNDEFMSG ; HTCLIENT = 1
+
+	Local $iCurId = 0
+	If $g_iPrevTlDragMode = 1 Or $g_iPrevTlDragMode = 2 Then
+		$iCurId = 32644 ; IDC_SIZEWE (<->)
+	ElseIf $g_iPrevTlDragMode = 3 Or $g_iPrevTlDragMode = 4 Then
+		$iCurId = 32646 ; IDC_SIZEALL (move)
+	Else
+		Local $tPt = DllStructCreate("long x;long y")
+		DllCall("user32.dll", "bool", "GetCursorPos", "struct*", $tPt)
+		DllCall("user32.dll", "bool", "ScreenToClient", "hwnd", $g_hPrevGUI, "struct*", $tPt)
+		Local $iLX = 0, $iLY = 0
+		If _Prev_TlClientToLocal(DllStructGetData($tPt, "x"), DllStructGetData($tPt, "y"), $iLX, $iLY) Then
+			Local $fX1 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][1])
+			Local $fX2 = _Prev_TlMsToX($g_aPrevBlocks[$g_iPrevCurBlk][2])
+			If Abs($iLX - $fX1) <= _S(7) Or Abs($iLX - $fX2) <= _S(7) Then
+				$iCurId = 32644 ; IDC_SIZEWE
+			ElseIf $iLX > $fX1 And $iLX < $fX2 Then
+				$iCurId = 32646 ; IDC_SIZEALL
+			EndIf
+		EndIf
+	EndIf
+
+	If $iCurId <> 0 Then
+		Local $aCur = DllCall("user32.dll", "handle", "LoadCursorW", "handle", 0, "ptr", $iCurId)
+		If Not @error And $aCur[0] <> 0 Then
+			DllCall("user32.dll", "handle", "SetCursor", "handle", $aCur[0])
+			Return 1
+		EndIf
+	EndIf
+	Return $GUI_RUNDEFMSG
+EndFunc
+
+Func _Prev_WM_RBUTTONUP($hWnd, $iMsg, $wParam, $lParam)
+	#forceref $iMsg, $wParam, $lParam
+	If $g_hPrevGUI = 0 Or $hWnd <> $g_hPrevGUI Then Return $GUI_RUNDEFMSG
+	If $g_iPrevTlDragMode = 4 Then
+		$g_iPrevTlDragMode = 0
+		DllCall("user32.dll", "bool", "ReleaseCapture")
+		Return 0
+	EndIf
+	Return $GUI_RUNDEFMSG
+EndFunc
+
+; =========================================================
 ; ДВИЖОК ВИДЕО: BIN\MPV.EXE (JSON IPC) + ФОЛЛБЭК FFMPEG
 ; =========================================================
 
@@ -429,7 +1014,7 @@ Func _Prev_InitVideoEngine()
 		$g_bPrevUseMpv = False
 		GUICtrlSetState($idPrevVidHost, $GUI_HIDE)
 		GUICtrlSetState($idPrevPicFallback, $GUI_SHOW)
-		_Log("[Превью] Bin\mpv.exe не найден — включён режим стоп-кадра (ffmpeg). Положите mpv.exe в Bin\ для живого видео.")
+		_Log("[Превью] Bin\mpv.exe не найден - включён режим стоп-кадра (ffmpeg). Положите mpv.exe в Bin\ для живого видео.")
 		Return
 	EndIf
 
@@ -449,11 +1034,10 @@ Func _Prev_InitVideoEngine()
 		$g_bPrevUseMpv = False
 		GUICtrlSetState($idPrevVidHost, $GUI_HIDE)
 		GUICtrlSetState($idPrevPicFallback, $GUI_SHOW)
-		_Log("[Превью] Не удалось запустить " & $sMpvExe & " — переключение на стоп-кадр ffmpeg.")
+		_Log("[Превью] Не удалось запустить " & $sMpvExe & " - переключение на стоп-кадр ffmpeg.")
 		Return
 	EndIf
 
-	; Ждём готовности именованного пайпа mpv (до 3.5 сек)
 	Local $hT = TimerInit()
 	Local $bReady = False
 	While TimerDiff($hT) < 3500 And ProcessExists($g_iPrevMpvPid)
@@ -478,16 +1062,16 @@ Func _Prev_MpvSend($sJsonLine)
 
 	Local $aFile = DllCall("kernel32.dll", "handle", "CreateFileW", _
 			"wstr", $g_sPrevMpvPipe, _
-			"dword", 0x40000000, _ ; GENERIC_WRITE
+			"dword", 0x40000000, _
 			"dword", 0, _
 			"ptr", 0, _
-			"dword", 3, _          ; OPEN_EXISTING
+			"dword", 3, _
 			"dword", 0, _
 			"handle", 0)
 	If @error Or $aFile[0] = Ptr(-1) Or $aFile[0] = 0 Then Return False
 	Local $hPipe = $aFile[0]
 
-	Local $dBytes = StringToBinary($sJsonLine & @LF, 4) ; UTF-8
+	Local $dBytes = StringToBinary($sJsonLine & @LF, 4)
 	Local $iLen = BinaryLen($dBytes)
 	Local $tBuf = DllStructCreate("byte[" & $iLen & "]")
 	DllStructSetData($tBuf, 1, $dBytes)
@@ -558,7 +1142,7 @@ Func _Prev_RenderFallbackFrame($sSec)
 	Local $sTmpJpg = _Prev_GetTmpDir() & "\_preview_frame.jpg"
 	FileDelete($sTmpJpg)
 	Local $sCmd = '"' & $g_sFfmpegExe & '" -y -hide_banner -loglevel error -ss ' & $sSec & ' -i "' & $g_sPrevVidPath & '"' & _
-			' -frames:v 1 -vf "scale=516:260:force_original_aspect_ratio=decrease,pad=516:260:(ow-iw)/2:(oh-ih)/2:black" -q:v 3 "' & $sTmpJpg & '"'
+			' -frames:v 1 -vf "scale=' & _S(516) & ':' & _S(260) & ':force_original_aspect_ratio=decrease,pad=' & _S(516) & ':' & _S(260) & ':(ow-iw)/2:(oh-ih)/2:black" -q:v 3 "' & $sTmpJpg & '"'
 	RunWait($sCmd, $g_sBinDir, @SW_HIDE)
 	If Not FileExists($sTmpJpg) Then Return
 
@@ -569,8 +1153,8 @@ Func _Prev_RenderFallbackFrame($sSec)
 		If $hBmp <> 0 Then
 			Local $hOld = DllCall("user32.dll", "handle", "SendMessageW", _
 					"hwnd", GUICtrlGetHandle($idPrevPicFallback), _
-					"uint", 0x0172, _ ; STM_SETIMAGE
-					"wparam", 0, _    ; IMAGE_BITMAP
+					"uint", 0x0172, _
+					"wparam", 0, _
 					"lparam", $hBmp)
 			If $g_hPrevFallbackBmp <> 0 Then
 				DllCall("gdi32.dll", "bool", "DeleteObject", "handle", $g_hPrevFallbackBmp)
@@ -598,28 +1182,25 @@ Func _Prev_ReloadProject()
 	$g_sPrevProjDir = _SrtGetProjDir($g_sPrevSrtPath, $g_sPrevVidPath)
 	$g_sPrevWavDir  = ($g_sPrevProjDir <> "") ? ($g_sPrevProjDir & "\wav") : ""
 
-	; Если переключились на другой проект — сбрасываем сообщение об ошибке
 	If $sOldProjDir <> "" And $g_sPrevProjDir <> $sOldProjDir Then
 		$g_sPrevErrText = "Синхронизация: ошибок нет"
 		$g_sPrevErrReportPath = ""
 		$iKeepBlk = -1
 	EndIf
 
-	; Перечитываем параметры микса из settings.ini
 	_LoadSrtMixSettingsFromIni()
 	_Prev_UpdateIniInfoLabel()
 
-	; Загружаем SRT
 	If $g_sPrevSrtPath <> "" And FileExists($g_sPrevSrtPath) Then
 		$g_aPrevBlocks = _SrtParseFile($g_sPrevSrtPath)
 	Else
 		ReDim $g_aPrevBlocks[0][6]
 	EndIf
+	_Prev_RecordSrtStamp()
+	$g_hPrevSrtWatchTimer = TimerInit()
 
-	; Загружаем omni_cache.tsv (пол и эмоции)
 	_Prev_LoadOmniMeta()
 
-	; Загружаем видео в mpv
 	If $g_sPrevVidPath <> "" And FileExists($g_sPrevVidPath) Then
 		_Prev_EnsureVideoLoaded($g_sPrevVidPath)
 	EndIf
@@ -686,7 +1267,6 @@ Func _Prev_CalcBlockTiming($iBlkIdx, ByRef $iWavMsOut, ByRef $iAvailMsOut, ByRef
 	Local $iSlotMs  = $iEndMs - $iStartMs
 	If $iSlotMs < 250 Then $iSlotMs = 250
 
-	; Ищем старт следующего непустого блока
 	Local $iNextStartMs = $iEndMs + 5000
 	For $j = $iBlkIdx + 1 To $iN - 1
 		If StringStripWS($g_aPrevBlocks[$j][5], 3) <> "" Then
@@ -760,7 +1340,6 @@ Func _Prev_PopulateListView($iRestoreBlkIdx = -1)
 	_GUICtrlListView_BeginUpdate($idPrevLV)
 	_GUICtrlListView_DeleteAllItems($idPrevLV)
 
-	Local $sFilter = GUICtrlRead($idPrevCmbFilter)
 	Local $iN = UBound($g_aPrevBlocks)
 	ReDim $g_aPrevRowMap[$iN]
 	Local $iShown = 0
@@ -770,19 +1349,6 @@ Func _Prev_PopulateListView($iRestoreBlkIdx = -1)
 		Local $sTxt = StringStripWS($g_aPrevBlocks[$i][5], 3)
 		Local $bProb = False, $bHasWav = False
 		Local $sStatus = _Prev_FormatRowStatus($i, $bProb, $bHasWav)
-
-		Local $bMatch = True
-		Switch $sFilter
-			Case "Проблемные (перехлёст)"
-				$bMatch = $bProb
-			Case "С готовым WAV"
-				$bMatch = $bHasWav
-			Case "Без WAV"
-				$bMatch = ($sTxt <> "" And Not $bHasWav)
-			Case "Пустые"
-				$bMatch = ($sTxt = "")
-		EndSwitch
-		If Not $bMatch Then ContinueLoop
 
 		Local $sOneLine = StringReplace($sTxt, @LF, " / ")
 		Local $sGen = ($i < UBound($g_aPrevMeta)) ? $g_aPrevMeta[$i][0] : "M"
@@ -800,7 +1366,6 @@ Func _Prev_PopulateListView($iRestoreBlkIdx = -1)
 	ReDim $g_aPrevRowMap[$iShown]
 
 	_GUICtrlListView_EndUpdate($idPrevLV)
-	GUICtrlSetData($idPrevLblCount, $iShown & " / " & $iN)
 
 	If $iShown > 0 Then
 		If $iSelectRow < 0 Then $iSelectRow = 0
@@ -810,7 +1375,9 @@ Func _Prev_PopulateListView($iRestoreBlkIdx = -1)
 	Else
 		$g_iPrevCurBlk = -1
 		GUICtrlSetData($idPrevEdText, "")
-		GUICtrlSetData($idPrevLblInfo, "Нет блоков по фильтру")
+		GUICtrlSetData($idPrevCmbEmo, "neutral")
+		GUICtrlSetData($idPrevLblInfo, "Нет блоков в .srt")
+		_Prev_TlRenderBase()
 	EndIf
 EndFunc
 
@@ -822,6 +1389,7 @@ Func _Prev_RefreshRowAt($iRow)
 	Local $sGen = ($iBlk < UBound($g_aPrevMeta)) ? $g_aPrevMeta[$iBlk][0] : "M"
 	Local $sOneLine = StringReplace(StringStripWS($g_aPrevBlocks[$iBlk][5], 3), @LF, " / ")
 
+	_GUICtrlListView_SetItemText($idPrevLV, $iRow, _Prev_MsToShortTime($g_aPrevBlocks[$iBlk][1]), 1)
 	_GUICtrlListView_SetItemText($idPrevLV, $iRow, $sGen, 2)
 	_GUICtrlListView_SetItemText($idPrevLV, $iRow, $sStatus, 3)
 	_GUICtrlListView_SetItemText($idPrevLV, $iRow, $sOneLine, 4)
@@ -842,9 +1410,10 @@ Func _Prev_UpdateInfoLabel($iBlk)
 	EndIf
 	Local $iWavMs = 0, $iAvailMs = 0, $fTempo = 1.0, $iOverMs = 0
 	_Prev_CalcBlockTiming($iBlk, $iWavMs, $iAvailMs, $fTempo, $iOverMs)
+	Local $fSlotSec = ($g_aPrevBlocks[$iBlk][2] - $g_aPrevBlocks[$iBlk][1]) / 1000.0
 	Local $sInfo = ($iWavMs > 0) _
 			? ("#" & $g_aPrevBlocks[$iBlk][0] & " · WAV " & StringFormat("%.2fс / %.2fс", $iWavMs / 1000.0, $iAvailMs / 1000.0)) _
-			: ("#" & $g_aPrevBlocks[$iBlk][0] & " · нет WAV (окно " & StringFormat("%.2fс", $iAvailMs / 1000.0) & ")")
+			: ("#" & $g_aPrevBlocks[$iBlk][0] & " · слот " & StringFormat("%.2fс (окно %.2fс)", $fSlotSec, $iAvailMs / 1000.0))
 	GUICtrlSetData($idPrevLblInfo, $sInfo)
 EndFunc
 
@@ -858,10 +1427,15 @@ Func _Prev_OnSelectRow($iRow)
 	Local $sTxt = StringReplace($g_aPrevBlocks[$iBlk][5], @LF, @CRLF)
 	GUICtrlSetData($idPrevEdText, $sTxt)
 
-	; Перечитываем реальный статус WAV на диске и перерисовываем строку
-	_Prev_RefreshRowAt($iRow)
+	Local $sEmo = ($iBlk < UBound($g_aPrevMeta)) ? StringStripWS($g_aPrevMeta[$iBlk][1], 3) : "neutral"
+	If $sEmo = "" Then $sEmo = "neutral"
+	GUICtrlSetData($idPrevCmbEmo, $sEmo)
 
-	; Ставим видеокадр на начало реплики (+250 мс от старта, чтобы уже был нужный план)
+	_Prev_RefreshRowAt($iRow)
+	_Prev_TlResetViewForBlock($iBlk)
+	_Prev_TlLoadWaveformForBlock($iBlk)
+	_Prev_TlRenderBase()
+
 	Local $iSeekMs = $g_aPrevBlocks[$iBlk][1] + 250
 	If $iSeekMs > $g_aPrevBlocks[$iBlk][2] Then $iSeekMs = $g_aPrevBlocks[$iBlk][1]
 	_Prev_SeekFrameMs($iSeekMs)
@@ -879,22 +1453,7 @@ Func _Prev_SelectBlockIndex($iTargetBlk)
 		EndIf
 	Next
 
-	; Если фильтр скрыл этот блок — переключаемся на "Все блоки"
-	GUICtrlSetData($idPrevCmbFilter, "Все блоки")
 	_Prev_PopulateListView($iTargetBlk)
-EndFunc
-
-Func _Prev_JumpToBlockNum()
-	Local $sWant = StringStripWS(GUICtrlRead($idPrevInJump), 3)
-	If $sWant = "" Then Return
-
-	For $i = 0 To UBound($g_aPrevBlocks) - 1
-		If $g_aPrevBlocks[$i][0] = $sWant Or String($i + 1) = $sWant Then
-			_Prev_SelectBlockIndex($i)
-			Return
-		EndIf
-	Next
-	GUICtrlSetData($idPrevLblInfo, "Блок #" & $sWant & " не найден")
 EndFunc
 
 ; =========================================================
@@ -919,6 +1478,8 @@ Func _Prev_StopPlayback()
 	EndIf
 	$g_bPrevPlaying = False
 	$g_iPrevStopAfterMs = 0
+	$g_iPrevPlayStartMs = -1
+	_Prev_TlBlitWithPlayhead(-1)
 EndFunc
 
 Func _Prev_CleanupTempFiles()
@@ -930,6 +1491,7 @@ Func _Prev_CleanupTempFiles()
 	FileDelete($sDir & "\_preview_orig_0.wav")
 	FileDelete($sDir & "\_preview_orig_1.wav")
 	FileDelete($sDir & "\_preview_frame.jpg")
+	FileDelete($sDir & "\_preview_wf.pcm")
 EndFunc
 
 Func _Prev_PlayWavOnly()
@@ -954,6 +1516,8 @@ Func _Prev_PlayWavOnly()
 	_Prev_MciSend("play ac_prev_snd")
 	$g_bPrevPlaying = True
 	$g_hPrevStopTimer = TimerInit()
+	$g_hPrevPlayheadTimer = TimerInit()
+	$g_iPrevPlayStartMs = $g_aPrevBlocks[$g_iPrevCurBlk][1]
 	$g_iPrevStopAfterMs = $iDurMs + 450
 EndFunc
 
@@ -985,6 +1549,8 @@ Func _Prev_PlayOrig()
 		_Prev_MpvSend('{"command":["set_property","pause",false]}')
 		$g_bPrevPlaying = True
 		$g_hPrevStopTimer = TimerInit()
+		$g_hPrevPlayheadTimer = TimerInit()
+		$g_iPrevPlayStartMs = $iClipStartMs
 		$g_iPrevStopAfterMs = $iClipDurMs + 200
 	Else
 		If Not FileExists($g_sFfmpegExe) Then Return
@@ -999,6 +1565,8 @@ Func _Prev_PlayOrig()
 			_Prev_MciSend("play ac_prev_snd")
 			$g_bPrevPlaying = True
 			$g_hPrevStopTimer = TimerInit()
+			$g_hPrevPlayheadTimer = TimerInit()
+			$g_iPrevPlayStartMs = $iClipStartMs
 			$g_iPrevStopAfterMs = $iClipDurMs + 350
 		EndIf
 	EndIf
@@ -1025,7 +1593,6 @@ Func _Prev_PlayMix()
 	_Prev_StopPlayback()
 	_Prev_EnsureVideoLoaded($g_sPrevVidPath)
 
-	; Всегда перечитываем актуальные [SRT_Mix] из settings.ini
 	_LoadSrtMixSettingsFromIni()
 	_Prev_UpdateIniInfoLabel()
 	Local $fDuck  = $g_fSrtDuckLevel
@@ -1036,7 +1603,6 @@ Func _Prev_PlayMix()
 	_Prev_CalcBlockTiming($g_iPrevCurBlk, $iWavMs, $iAvailMs, $fTempo, $iOverMs)
 	If $iWavMs <= 0 Then Return
 
-	; Запас: 0.5с до начала блока + VoiceoverDelayMs + длина WAV + 1.0с хвоста
 	Local $iStartMs     = $g_aPrevBlocks[$g_iPrevCurBlk][1]
 	Local $iLeadMs      = ($iStartMs >= 500) ? 500 : $iStartMs
 	Local $iClipStartMs = $iStartMs - $iLeadMs
@@ -1058,7 +1624,6 @@ Func _Prev_PlayMix()
 		$sDownmix = "pan=stereo|FL=0.32*c0+0.28*c2+0.20*c4+0.10*c3|FR=0.32*c1+0.28*c2+0.20*c5+0.10*c3,"
 	EndIf
 
-	; Без loudnorm (не обрезает короткий кусок), сброс PTS и duration=longest
 	Local $sTempoAf = ($fTempo > 1.01) ? ("atempo=" & StringReplace(StringFormat("%.3f", $fTempo), ",", ".") & ",") : ""
 	Local $sFc = '[0:a:0]' & $sDownmix & 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[orig];' & _
 			'[1:a:0]' & $sTempoAf & 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS,adelay=' & $iDubDelayMs & ':all=1,apad,atrim=0:' & $sDurSec & ',asplit=2[dub_sc][dub_mix];' & _
@@ -1080,7 +1645,7 @@ Func _Prev_PlayMix()
 
 	_Prev_UpdateInfoLabel($g_iPrevCurBlk)
 	If Not FileExists($sTmpMix) Or FileGetSize($sTmpMix) < 1000 Then
-		_Log("[Превью] Ошибка сборки превью-микса — проигрываем чистый WAV.")
+		_Log("[Превью] Ошибка сборки превью-микса - проигрываем чистый WAV.")
 		_Prev_PlayWavOnly()
 		Return
 	EndIf
@@ -1097,6 +1662,8 @@ Func _Prev_PlayMix()
 
 	$g_bPrevPlaying = True
 	$g_hPrevStopTimer = TimerInit()
+	$g_hPrevPlayheadTimer = TimerInit()
+	$g_iPrevPlayStartMs = $iClipStartMs
 	$g_iPrevStopAfterMs = $iClipDurMs + 350
 EndFunc
 
@@ -1104,58 +1671,12 @@ EndFunc
 ; ПРАВКА БЛОКОВ, СМЕНА ПОЛА И УДАЛЕНИЕ WAV
 ; =========================================================
 
-Func _Prev_SaveBlockText()
-	If $g_iPrevCurBlk < 0 Or $g_iPrevCurBlk >= UBound($g_aPrevBlocks) Then Return
-	If $g_sPrevSrtPath = "" Or Not FileExists($g_sPrevSrtPath) Then Return
-
-	Local $sNew = GUICtrlRead($idPrevEdText)
-	$sNew = StringReplace($sNew, @CRLF, @LF)
-	$sNew = StringReplace($sNew, @CR, @LF)
-	$sNew = StringStripWS($sNew, 3)
-
-	$g_aPrevBlocks[$g_iPrevCurBlk][5] = $sNew
-	If Not _SrtWriteBlocksToSrt($g_sPrevSrtPath, $g_aPrevBlocks) Then
-		MsgBox(16, "Предпросмотр SRT", "Не удалось записать файл:" & @CRLF & $g_sPrevSrtPath, 0, $g_hPrevGUI)
-		Return
-	EndIf
-
-	Local $sWav = _Prev_GetBlkWavPath($g_iPrevCurBlk)
-	Local $bDel = False
-	If $sWav <> "" And FileExists($sWav) Then
-		_Prev_StopPlayback()
-		FileDelete($sWav)
-		If FileExists($sWav) Then
-			Sleep(100)
-			FileDelete($sWav)
-		EndIf
-		$bDel = Not FileExists($sWav)
-	EndIf
-
-	_Prev_RefreshCurrentRow()
-	_Log("[Превью] Сохранён текст блока #" & $g_aPrevBlocks[$g_iPrevCurBlk][0] & " в " & $g_sPrevSrtPath & ($bDel ? " + удалён WAV." : "."))
-EndFunc
-
-Func _Prev_ToggleBlockGender()
-	If $g_iPrevCurBlk < 0 Or $g_iPrevCurBlk >= UBound($g_aPrevBlocks) Then Return
+Func _Prev_SaveOmniCacheRow($iBlk)
+	If $iBlk < 0 Or $iBlk >= UBound($g_aPrevBlocks) Or $iBlk >= UBound($g_aPrevMeta) Then Return
 	If $g_sPrevProjDir = "" Then Return
 
-	Local $sCurGen = $g_aPrevMeta[$g_iPrevCurBlk][0]
-	Local $sNewGen = ($sCurGen = "F") ? "M" : "F"
-	Local $sWav = _Prev_GetBlkWavPath($g_iPrevCurBlk)
-	Local $bHasWav = ($sWav <> "" And FileExists($sWav))
-
-	If $bHasWav Then
-		Local $sWavName = StringRegExpReplace($sWav, "^.*\\", "")
-		Local $iAns = MsgBox(36, "Смена пола блока #" & $g_aPrevBlocks[$g_iPrevCurBlk][0], _
-				"Сменить пол говорящего (" & $sCurGen & " -> " & $sNewGen & ") и сразу удалить " & $sWavName & " для переозвучки?", 0, $g_hPrevGUI)
-		If $iAns <> 6 Then Return ; Отмена — ничего не меняем
-	EndIf
-
-	$g_aPrevMeta[$g_iPrevCurBlk][0] = $sNewGen
-	$g_aPrevMeta[$g_iPrevCurBlk][2] = $sNewGen
-
-	Local $sKey = $g_aPrevBlocks[$g_iPrevCurBlk][1] & "_" & $g_aPrevBlocks[$g_iPrevCurBlk][2]
-	Local $sNewLine = $sKey & @TAB & $sNewGen & @TAB & $g_aPrevMeta[$g_iPrevCurBlk][1] & @TAB & $sNewGen & @TAB & $g_aPrevMeta[$g_iPrevCurBlk][3]
+	Local $sKey = $g_aPrevBlocks[$iBlk][1] & "_" & $g_aPrevBlocks[$iBlk][2]
+	Local $sNewLine = $sKey & @TAB & $g_aPrevMeta[$iBlk][0] & @TAB & $g_aPrevMeta[$iBlk][1] & @TAB & $g_aPrevMeta[$iBlk][2] & @TAB & $g_aPrevMeta[$iBlk][3]
 
 	DirCreate($g_sPrevProjDir)
 	Local $sCacheFile = $g_sPrevProjDir & "\omni_cache.tsv"
@@ -1179,6 +1700,67 @@ Func _Prev_ToggleBlockGender()
 	EndIf
 	If Not $bReplaced Then $sOut &= $sNewLine & @LF
 	_WriteUtf8NoBom($sCacheFile, $sOut)
+EndFunc
+
+Func _Prev_SaveBlockText()
+	If $g_iPrevCurBlk < 0 Or $g_iPrevCurBlk >= UBound($g_aPrevBlocks) Then Return
+	If $g_sPrevSrtPath = "" Or Not FileExists($g_sPrevSrtPath) Then Return
+
+	Local $sNew = GUICtrlRead($idPrevEdText)
+	$sNew = StringReplace($sNew, @CRLF, @LF)
+	$sNew = StringReplace($sNew, @CR, @LF)
+	$sNew = StringStripWS($sNew, 3)
+
+	$g_aPrevBlocks[$g_iPrevCurBlk][5] = $sNew
+	If Not _SrtWriteBlocksToSrt($g_sPrevSrtPath, $g_aPrevBlocks) Then
+		MsgBox(16, "Предпросмотр SRT", "Не удалось записать файл:" & @CRLF & $g_sPrevSrtPath, 0, $g_hPrevGUI)
+		Return
+	EndIf
+	_Prev_RecordSrtStamp()
+
+	Local $sNewEmo = StringLower(StringStripWS(GUICtrlRead($idPrevCmbEmo), 3))
+	If $sNewEmo = "" Then $sNewEmo = "neutral"
+	If $g_iPrevCurBlk < UBound($g_aPrevMeta) Then
+		$g_aPrevMeta[$g_iPrevCurBlk][1] = $sNewEmo
+		$g_aPrevMeta[$g_iPrevCurBlk][3] = $sNewEmo
+		_Prev_SaveOmniCacheRow($g_iPrevCurBlk)
+	EndIf
+
+	Local $sWav = _Prev_GetBlkWavPath($g_iPrevCurBlk)
+	Local $bDel = False
+	If $sWav <> "" And FileExists($sWav) Then
+		_Prev_StopPlayback()
+		FileDelete($sWav)
+		If FileExists($sWav) Then
+			Sleep(100)
+			FileDelete($sWav)
+		EndIf
+		$bDel = Not FileExists($sWav)
+	EndIf
+
+	_Prev_RefreshCurrentRow()
+	_Log("[Превью] Сохранён блок #" & $g_aPrevBlocks[$g_iPrevCurBlk][0] & " (настроение: " & $sNewEmo & ") в " & $g_sPrevSrtPath & ($bDel ? " + удалён WAV." : "."))
+EndFunc
+
+Func _Prev_ToggleBlockGender()
+	If $g_iPrevCurBlk < 0 Or $g_iPrevCurBlk >= UBound($g_aPrevBlocks) Then Return
+	If $g_sPrevProjDir = "" Then Return
+
+	Local $sCurGen = $g_aPrevMeta[$g_iPrevCurBlk][0]
+	Local $sNewGen = ($sCurGen = "F") ? "M" : "F"
+	Local $sWav = _Prev_GetBlkWavPath($g_iPrevCurBlk)
+	Local $bHasWav = ($sWav <> "" And FileExists($sWav))
+
+	If $bHasWav Then
+		Local $sWavName = StringRegExpReplace($sWav, "^.*\\", "")
+		Local $iAns = MsgBox(36, "Смена пола блока #" & $g_aPrevBlocks[$g_iPrevCurBlk][0], _
+				"Сменить пол говорящего (" & $sCurGen & " -> " & $sNewGen & ") и сразу удалить " & $sWavName & " для переозвучки?", 0, $g_hPrevGUI)
+		If $iAns <> 6 Then Return
+	EndIf
+
+	$g_aPrevMeta[$g_iPrevCurBlk][0] = $sNewGen
+	$g_aPrevMeta[$g_iPrevCurBlk][2] = $sNewGen
+	_Prev_SaveOmniCacheRow($g_iPrevCurBlk)
 
 	Local $bDelWav = False
 	If $bHasWav Then
@@ -1203,6 +1785,7 @@ Func _Prev_ClearBlockText()
 	$g_aPrevBlocks[$g_iPrevCurBlk][5] = ""
 	GUICtrlSetData($idPrevEdText, "")
 	_SrtWriteBlocksToSrt($g_sPrevSrtPath, $g_aPrevBlocks)
+	_Prev_RecordSrtStamp()
 
 	Local $sWav = _Prev_GetBlkWavPath($g_iPrevCurBlk)
 	Local $bDel = False
